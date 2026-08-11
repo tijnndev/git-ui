@@ -13,6 +13,7 @@
     "core:window:allow-start-dragging",
     "dialog:default",
     "shell:default",
-    "store:default"
+    "store:default",
+    "window-state:default"
   ]
 }

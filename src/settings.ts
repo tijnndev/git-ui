@@ -33,6 +33,12 @@ export interface AppSettings {
 
   // ── Custom CSS ────────────────────────────────────────────
   customCss: string;
+
+  // ── AI (OpenAI-compatible) ────────────────────────────────
+  /** Base URL, e.g. https://api.openai.com/v1 or http://localhost:8000/v1 */
+  aiBaseUrl: string;
+  /** Optional bearer token; leave empty for local endpoints without auth */
+  aiApiKey: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -62,6 +68,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   themeBorder: "#262626",
 
   customCss: "",
+
+  aiBaseUrl: "",
+  aiApiKey: "",
 };
 
 const STORE_KEY = "settings";

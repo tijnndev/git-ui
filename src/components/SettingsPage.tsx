@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { X, RotateCcw, Palette, GitBranch, Type, Code, Github, Trash2, Plus } from "lucide-react";
+import { X, RotateCcw, Palette, GitBranch, Type, Code, Github, Trash2, Plus, Sparkles } from "lucide-react";
 import type { AppSettings } from "../settings";
 import { DEFAULT_SETTINGS } from "../settings";
 import type { GitHubAccount } from "../github-accounts";
@@ -12,13 +12,14 @@ interface Props {
   onClose: () => void;
 }
 
-type Section = "graph" | "theme" | "editor" | "css" | "accounts";
+type Section = "graph" | "theme" | "editor" | "css" | "accounts" | "ai";
 
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
   { id: "graph",    label: "Graph",         icon: <GitBranch size={14} /> },
   { id: "theme",    label: "Theme",         icon: <Palette   size={14} /> },
   { id: "editor",   label: "Editor / Diff", icon: <Type      size={14} /> },
   { id: "css",      label: "Custom CSS",    icon: <Code      size={14} /> },
+  { id: "ai",       label: "AI",            icon: <Sparkles  size={14} /> },
   { id: "accounts", label: "GitHub Accounts", icon: <Github  size={14} /> },
 ];
 
@@ -262,6 +263,47 @@ export default function SettingsPage({ settings, onSave, onClose }: Props) {
                   spellCheck={false}
                   placeholder={`.commit-row { border-bottom: 1px solid var(--border); }\n\n/* Override any class or variable */`}
                 />
+              </div>
+            )}
+
+            {/* ── AI ────────────────────────────────────────── */}
+            {activeSection === "ai" && (
+              <div className="settings-section">
+                <h3 className="settings-section-title">AI</h3>
+                <p className="settings-hint" style={{ marginBottom: 12 }}>
+                  OpenAI-compatible chat endpoint used to generate commit messages
+                  (e.g. OpenAI, vLLM, Ollama with OpenAI routes). The API key may be left empty
+                  for local servers that do not require auth.
+                </p>
+                <div className="settings-row" style={{ alignItems: "flex-start" }}>
+                  <label className="settings-label" style={{ paddingTop: 6 }}>Base URL</label>
+                  <input
+                    type="url"
+                    className="settings-text-input"
+                    value={draft.aiBaseUrl}
+                    onChange={(e) => set("aiBaseUrl", e.target.value)}
+                    style={{ flex: 1 }}
+                    spellCheck={false}
+                    placeholder="http://localhost:8000/v1"
+                    autoComplete="off"
+                  />
+                </div>
+                <p className="settings-hint">
+                  Accepts a host root, <code>/v1</code>, or a full <code>/v1/chat/completions</code> URL.
+                </p>
+                <div className="settings-row" style={{ alignItems: "flex-start" }}>
+                  <label className="settings-label" style={{ paddingTop: 6 }}>API key</label>
+                  <input
+                    type="password"
+                    className="settings-text-input"
+                    value={draft.aiApiKey}
+                    onChange={(e) => set("aiApiKey", e.target.value)}
+                    style={{ flex: 1 }}
+                    spellCheck={false}
+                    placeholder="Optional — leave empty if unused"
+                    autoComplete="new-password"
+                  />
+                </div>
               </div>
             )}
 

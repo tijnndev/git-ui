@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import { Plus, Minus, Check, RotateCcw, Package, Upload, Trash2, Edit3 } from "lucide-react";
+import { Plus, Minus, Check, RotateCcw, Package, Upload, Trash2, Edit3, Sparkles } from "lucide-react";
 import type { FileStatus } from "../types";
+import type { AppSettings } from "../settings";
 import * as api from "../api";
+import { generateCommitMessage } from "../ai";
 import { loadAccounts, findAccountForUrl, injectToken } from "../github-accounts";
 import { useToast } from "../toast";
 import ConfirmModal from "./ConfirmModal";
@@ -16,14 +18,16 @@ interface Props {
   selectedStaged?: boolean;
   onSelectFile?: (path: string, staged: boolean) => void;
   width?: number;
+  settings: AppSettings;
 }
 
-export default function WorkingDirectory({ repoPath, status, onRefresh, categoryAccountId, selectedFile, selectedStaged, onSelectFile, width }: Props) {
+export default function WorkingDirectory({ repoPath, status, onRefresh, categoryAccountId, selectedFile, selectedStaged, onSelectFile, width, settings }: Props) {
   const [commitTitle, setCommitTitle] = useState("");
   const [commitDescription, setCommitDescription] = useState("");
   const commitTitleEdited = useRef(false);
   const lastAutoTitle = useRef("");
   const [committing, setCommitting] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [amend, setAmend] = useState(false);
   const [stashMsg, setStashMsg] = useState("");
   const [pushing, setPushing] = useState(false);
@@ -92,6 +96,26 @@ export default function WorkingDirectory({ repoPath, status, onRefresh, category
       toast.error(String(e));
     } finally {
       setCommitting(false);
+    }
+  };
+
+  const handleGenerate = async () => {
+    if (staged.length === 0 || generating) return;
+    setGenerating(true);
+    try {
+      const diffs = await api.getDiff(repoPath, undefined, true);
+      const { title, description } = await generateCommitMessage(settings, staged, diffs);
+      if (!title.trim()) {
+        throw new Error("Model returned an empty commit message.");
+      }
+      commitTitleEdited.current = true;
+      lastAutoTitle.current = title;
+      setCommitTitle(title);
+      setCommitDescription(description);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -268,14 +292,29 @@ export default function WorkingDirectory({ repoPath, status, onRefresh, category
             <Edit3 size={11} />
             Amend last commit
           </label>
-          <button
-            className="btn-primary"
-            onClick={handleCommit}
-            disabled={!commitTitle.trim() || (staged.length === 0 && !amend) || committing}
-          >
-            <Check size={14} />
-            {committing ? (amend ? "Amending..." : "Committing...") : (amend ? "Amend Commit" : "Commit")}
-          </button>
+          <div className="commit-actions">
+            <button
+              className="btn-primary"
+              onClick={handleCommit}
+              disabled={!commitTitle.trim() || (staged.length === 0 && !amend) || committing || generating}
+            >
+              <Check size={14} />
+              {committing ? (amend ? "Amending..." : "Committing...") : (amend ? "Amend Commit" : "Commit")}
+            </button>
+            <button
+              className="btn-secondary"
+              onClick={handleGenerate}
+              disabled={staged.length === 0 || committing || generating || !settings.aiBaseUrl.trim()}
+              title={
+                settings.aiBaseUrl.trim()
+                  ? "Generate commit message with AI"
+                  : "Configure AI base URL in Settings → AI"
+              }
+            >
+              <Sparkles size={14} />
+              {generating ? "Generating..." : "Generate"}
+            </button>
+          </div>
 
           <div className="stash-form">
             <input

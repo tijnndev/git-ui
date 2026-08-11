@@ -1638,6 +1638,17 @@ body {
   flex-shrink: 0;
 }
 
+.commit-actions {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.commit-actions .btn-primary,
+.commit-actions .btn-secondary {
+  flex: 1;
+}
+
 .amend-label {
   display: flex;
   align-items: center;

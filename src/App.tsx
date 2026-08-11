@@ -497,6 +497,7 @@ export default function App() {
           selectedStaged={changesStaged}
           onSelectFile={handleSelectChangesFile}
           width={rightPanelWidth}
+          settings={settings}
         />
       </div>
       {showSettings && (
