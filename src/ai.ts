@@ -9,10 +9,35 @@ export function chatCompletionsUrl(baseUrl: string): string {
   return `${base}/v1/chat/completions`;
 }
 
+/** Lower = more important for commit-message context. */
+function diffPriority(path: string): number {
+  const p = path.replace(/\\/g, "/").toLowerCase();
+  if (
+    p.endsWith("package-lock.json") ||
+    p.endsWith("yarn.lock") ||
+    p.endsWith("pnpm-lock.yaml") ||
+    p.endsWith("cargo.lock") ||
+    p.includes("/gen/schemas/") ||
+    p.endsWith(".lock")
+  ) {
+    return 100;
+  }
+  if (
+    /(^|\/)(package\.json|cargo\.toml|tauri\.conf\.json)$/.test(p) ||
+    p.includes("/capabilities/")
+  ) {
+    return 40;
+  }
+  if (p.includes("/styles/") || p.endsWith(".css")) return 20;
+  if (/\.(tsx?|jsx?|rs|go|py)$/.test(p)) return 0;
+  return 10;
+}
+
 export function fileDiffsToPatch(diffs: FileDiff[], maxChars = 24_000): string {
+  const ordered = [...diffs].sort((a, b) => diffPriority(a.path) - diffPriority(b.path));
   const parts: string[] = [];
   let used = 0;
-  for (const file of diffs) {
+  for (const file of ordered) {
     const hunkText = file.hunks
       .map((h) => {
         const lines = h.lines
@@ -56,6 +81,17 @@ export function splitCommitMessage(message: string): { title: string; descriptio
   return { title, description };
 }
 
+const SYSTEM_PROMPT =
+  "You write git commit messages for staged changes.\n" +
+  "Reply with ONLY the commit message — no quotes, markdown fences, labels, or preamble.\n" +
+  "Format: imperative subject line (<=72 chars), then optionally a blank line and 1–3 short body lines.\n" +
+  "\n" +
+  "Prioritize the user-facing intent / product change. Lead with features, fixes, or behavior.\n" +
+  "Treat version bumps, lockfiles, generated schemas, and dependency pins as supporting detail — " +
+  "mention them only briefly in the body if useful, never as the subject unless that is the only change.\n" +
+  "Do not list every touched file or package. Do not invent files that are not staged.\n" +
+  "If several themes appear, pick the primary one for the subject and fold the rest into the body.";
+
 export async function generateCommitMessage(
   settings: Pick<AppSettings, "aiBaseUrl" | "aiApiKey">,
   staged: FileStatus[],
@@ -69,12 +105,15 @@ export async function generateCommitMessage(
     throw new Error("Stage at least one file first.");
   }
 
-  const fileList = staged.map((f) => `- ${f.path} (${f.status})`).join("\n");
+  const orderedFiles = [...staged].sort((a, b) => diffPriority(a.path) - diffPriority(b.path));
+  const fileList = orderedFiles.map((f) => `- ${f.path} (${f.status})`).join("\n");
   const patch = fileDiffsToPatch(diffs);
   const userContent =
-    `Staged files:\n${fileList}\n\n` +
+    "Write a commit message for these staged changes.\n" +
+    "Focus on what the change accomplishes for the product, not packaging noise.\n\n" +
+    `Staged files (most relevant first):\n${fileList}\n\n` +
     (patch
-      ? `Staged diff:\n\`\`\`diff\n${patch}\n\`\`\`\n`
+      ? `Staged diff (source files first; lockfiles may be truncated):\n\`\`\`diff\n${patch}\n\`\`\`\n`
       : "(No textual staged patch available — infer from the file list.)\n");
 
   const headers: Record<string, string> = {
@@ -91,14 +130,7 @@ export async function generateCommitMessage(
       temperature: 0.2,
       max_tokens: 220,
       messages: [
-        {
-          role: "system",
-          content:
-            "You write concise git commit messages for staged changes. " +
-            "Reply with ONLY the commit message text — no quotes, no markdown fences, no preamble. " +
-            "First line: short subject (<=72 chars). Optionally a blank line then 1–3 short body lines. " +
-            "Focus on why/what changed; do not invent files that are not staged.",
-        },
+        { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: userContent },
       ],
     }),

@@ -292,7 +292,7 @@ export default function WorkingDirectory({ repoPath, status, onRefresh, category
             <Edit3 size={11} />
             Amend last commit
           </label>
-          <div className="commit-actions">
+          <div className="commit-actions-section">
             <button
               className="btn-primary"
               onClick={handleCommit}
@@ -312,7 +312,6 @@ export default function WorkingDirectory({ repoPath, status, onRefresh, category
               }
             >
               <Sparkles size={14} />
-              {generating ? "Generating..." : "Generate"}
             </button>
           </div>
 

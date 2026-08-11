@@ -945,6 +945,25 @@ body {
   flex-wrap: wrap;
 }
 
+.commit-actions-section {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.commit-actions-section .btn-primary {
+  flex: 3 1 0;
+  min-width: 0;
+}
+
+.commit-actions-section .btn-secondary {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+
 .commit-action-btn {
   display: flex;
   align-items: center;
@@ -1636,17 +1655,6 @@ body {
   gap: 8px;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
-}
-
-.commit-actions {
-  display: flex;
-  gap: 8px;
-  align-items: stretch;
-}
-
-.commit-actions .btn-primary,
-.commit-actions .btn-secondary {
-  flex: 1;
 }
 
 .amend-label {
