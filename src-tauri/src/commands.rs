@@ -38,15 +38,14 @@ fn resolve_remote_url(repo_path: &str, remote: &str) -> Result<String, String> {
 fn current_branch_name(repo_path: &str) -> Option<String> {
     use git2::Repository;
     let repo = Repository::open(repo_path).ok()?;
-    let head = repo.head().ok()?;
-    repo.branch_from_reference(&head).ok()?.name().ok().flatten().map(|s| s.to_string())
+    repo.head().ok()?.shorthand().map(|s| s.to_string())
 }
 
 /// Return `true` if the current (HEAD) branch tracks an upstream
 /// (branch.*.merge is set). `false` for a detached HEAD or a branch with no
 /// tracking upstream.
 fn current_branch_has_upstream(repo_path: &str) -> bool {
-    use git2::Repository;
+    use git2::{Repository, BranchType};
     let repo = match Repository::open(repo_path) {
         Ok(r) => r,
         Err(_) => return false,
@@ -55,11 +54,17 @@ fn current_branch_has_upstream(repo_path: &str) -> bool {
         Ok(h) => h,
         Err(_) => return false,
     };
-    let branch = match repo.branch_from_reference(&head) {
-        Ok(b) => b,
-        Err(_) => return false,
+    if !head.is_branch() {
+        return false;
+    }
+    let name = match head.shorthand() {
+        Some(n) => n,
+        None => return false,
     };
-    branch.upstream().is_ok()
+    match repo.find_branch(name, BranchType::Local) {
+        Ok(branch) => branch.upstream().is_ok(),
+        Err(_) => false,
+    }
 }
 
 /// From `https://user:token@github.com/path` extract `https://user:token@github.com/`
