@@ -38,7 +38,9 @@ fn resolve_remote_url(repo_path: &str, remote: &str) -> Result<String, String> {
 fn current_branch_name(repo_path: &str) -> Option<String> {
     use git2::Repository;
     let repo = Repository::open(repo_path).ok()?;
-    repo.head().ok()?.shorthand().map(|s| s.to_string())
+    let head = repo.head().ok()?;
+    let name = head.shorthand().map(|s| s.to_string());
+    name
 }
 
 /// Return `true` if the current (HEAD) branch tracks an upstream
@@ -61,10 +63,12 @@ fn current_branch_has_upstream(repo_path: &str) -> bool {
         Some(n) => n,
         None => return false,
     };
-    match repo.find_branch(name, BranchType::Local) {
-        Ok(branch) => branch.upstream().is_ok(),
-        Err(_) => false,
-    }
+    let branch = match repo.find_branch(name, BranchType::Local) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    let has_upstream = branch.upstream().is_ok();
+    has_upstream
 }
 
 /// From `https://user:token@github.com/path` extract `https://user:token@github.com/`
