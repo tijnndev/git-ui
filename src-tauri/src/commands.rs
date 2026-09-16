@@ -39,7 +39,7 @@ fn current_branch_name(repo_path: &str) -> Option<String> {
     use git2::Repository;
     let repo = Repository::open(repo_path).ok()?;
     let head = repo.head().ok()?;
-    head.branch().ok()?.name().ok().flatten().map(|s| s.to_string())
+    repo.branch_from_reference(&head).ok()?.name().ok().flatten().map(|s| s.to_string())
 }
 
 /// Return `true` if the current (HEAD) branch tracks an upstream
@@ -55,7 +55,7 @@ fn current_branch_has_upstream(repo_path: &str) -> bool {
         Ok(h) => h,
         Err(_) => return false,
     };
-    let branch = match head.branch() {
+    let branch = match repo.branch_from_reference(&head) {
         Ok(b) => b,
         Err(_) => return false,
     };
