@@ -19,10 +19,11 @@ interface Props {
   onRename: (oldName: string, newName: string) => void;
   onRefresh: () => void;
   repoSummary: RepoSummary | null;
+  stashRefreshKey?: number;
   categoryAccountId?: string | null;
 }
 export default function Sidebar({
-  branches, tags, repoPath, onCheckout, onMerge, onRename, onRefresh, repoSummary, categoryAccountId
+  branches, tags, repoPath, onCheckout, onMerge, onRename, onRefresh, repoSummary, stashRefreshKey, categoryAccountId
 }: Props) {
   const [localOpen, setLocalOpen] = useState(true);
   const [tagsOpen, setTagsOpen] = useState(false);
@@ -138,7 +139,7 @@ export default function Sidebar({
     api.getStashes(repoPath).then(setStashes).catch(() => setStashes([]));
     loadRemotes();
     loadAheadBehind();
-  }, [repoPath]);
+  }, [repoPath, stashRefreshKey]);
 
   useEffect(() => {
     if (!branchContextMenu) return;

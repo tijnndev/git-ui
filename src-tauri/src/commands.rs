@@ -33,6 +33,35 @@ fn resolve_remote_url(repo_path: &str, remote: &str) -> Result<String, String> {
     Ok(rem.url().unwrap_or("").to_string())
 }
 
+/// Return the short name of the current (HEAD) branch, or `None` if HEAD is
+/// detached.
+fn current_branch_name(repo_path: &str) -> Option<String> {
+    use git2::Repository;
+    let repo = Repository::open(repo_path).ok()?;
+    let head = repo.head().ok()?;
+    head.branch().ok()?.name().ok().flatten().map(|s| s.to_string())
+}
+
+/// Return `true` if the current (HEAD) branch tracks an upstream
+/// (branch.*.merge is set). `false` for a detached HEAD or a branch with no
+/// tracking upstream.
+fn current_branch_has_upstream(repo_path: &str) -> bool {
+    use git2::Repository;
+    let repo = match Repository::open(repo_path) {
+        Ok(r) => r,
+        Err(_) => return false,
+    };
+    let head = match repo.head() {
+        Ok(h) => h,
+        Err(_) => return false,
+    };
+    let branch = match head.branch() {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    branch.upstream().is_ok()
+}
+
 /// From `https://user:token@github.com/path` extract `https://user:token@github.com/`
 /// and `https://github.com/` so we can build a git `url.<auth>.insteadOf=<clean>` rule.
 fn url_bases(auth_url: &str) -> Option<(String, String)> {
@@ -215,16 +244,25 @@ pub fn git_pull(repo_path: String, remote: Option<String>) -> Result<String, Str
     // Always disable the credential helper so git never tries to invoke one.
     cmd.arg("-c").arg("credential.helper=");
 
-    // `git pull https://user:token@host/repo.git` treats the URL as a one-off remote and
-    // typically merges that repo's default branch - not the current branch's upstream
-    // (branch.*.merge / @{u}). That feels like "pull main into my feature branch".
-    // Match GitKraken-style behavior: temporarily set remote.<name>.url to the auth URL,
-    // then run `git pull <name>` so the correct upstream is merged.
+    // `arg` is either a plain remote name (e.g. "origin") or an authenticated
+    // HTTPS URL (e.g. "https://user:token@github.com/foo/bar.git") supplied by
+    // the frontend. When it is an authenticated URL we use git's
+    // url.<auth>.insteadOf rewriting so the stored remote URL (without
+    // credentials) is transparently rewritten to the authenticated URL before
+    // git touches the network.
     let is_https_with_userinfo = (arg.starts_with("http://") || arg.starts_with("https://"))
         && arg
             .find("://")
             .map(|i| arg[i + 3..].contains('@'))
             .unwrap_or(false);
+
+    // When the current branch tracks an upstream, run a plain `git pull` so git
+    // merges that upstream (branch.*.merge / @{u}) instead of the remote's
+    // default branch. `git pull <remote>` would merge the remote's HEAD (e.g.
+    // main) and silently report "Already up to date" even when the upstream has
+    // new commits. If the branch has no upstream, fall back to `git pull <arg>`
+    // (the legacy behavior) and surface an actionable hint on failure.
+    let has_upstream = current_branch_has_upstream(&repo_path);
 
     if is_https_with_userinfo {
         // Use git's url.insteadOf rewriting so the stored remote URL (without
@@ -236,6 +274,9 @@ pub fn git_pull(repo_path: String, remote: Option<String>) -> Result<String, Str
             cmd.arg("-c")
                 .arg(format!("url.{}.insteadOf={}", auth_base, clean_base));
         }
+    }
+
+    if has_upstream {
         cmd.arg("pull");
     } else {
         cmd.arg("pull").arg(&arg);
@@ -253,6 +294,16 @@ pub fn git_pull(repo_path: String, remote: Option<String>) -> Result<String, Str
     if output.status.success() {
         Ok(if combined.is_empty() { "Already up to date.".to_string() } else { combined })
     } else {
+        // When the branch has no upstream, git fails with "There is no tracking
+        // information for the current branch". Surface an actionable hint.
+        if combined.contains("no tracking information") {
+            let branch = current_branch_name(&repo_path).unwrap_or_else(|| "<branch>".to_string());
+            // Default to the conventional remote name; the user can adjust.
+            return Err(format!(
+                "Branch '{}' has no upstream. Set one with: git branch --set-upstream-to=origin/{} {}",
+                branch, branch, branch
+            ));
+        }
         Err(if combined.is_empty() { "git pull failed".to_string() } else { combined })
     }
 }

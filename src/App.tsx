@@ -58,6 +58,7 @@ export default function App() {
   const [changesStaged, setChangesStaged] = useState(false);
   const [changesDiff, setChangesDiff] = useState<FileDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
+  const [stashRefreshKey, setStashRefreshKey] = useState(0);
   const [rightPanelWidth, setRightPanelWidth] = useState(280);
   const rightDragging = useRef(false);
   const rightDragStartX = useRef(0);
@@ -421,6 +422,7 @@ export default function App() {
           }}
           onRefresh={refresh}
           repoSummary={repoSummary}
+          stashRefreshKey={stashRefreshKey}
           categoryAccountId={
             categories.find(
               (c) => c.id === recentRepos.find((r) => r.path === repoPath)?.categoryId
@@ -488,6 +490,7 @@ export default function App() {
           repoPath={repoPath}
           status={status}
           onRefresh={refresh}
+          onStashSaved={() => setStashRefreshKey((k) => k + 1)}
           categoryAccountId={
             categories.find(
               (c) => c.id === recentRepos.find((r) => r.path === repoPath)?.categoryId

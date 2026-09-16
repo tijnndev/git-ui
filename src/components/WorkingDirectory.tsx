@@ -13,6 +13,7 @@ interface Props {
   repoPath: string;
   status: FileStatus[];
   onRefresh: () => void;
+  onStashSaved?: () => void;
   categoryAccountId?: string | null;
   selectedFile?: string | null;
   selectedStaged?: boolean;
@@ -21,7 +22,7 @@ interface Props {
   settings: AppSettings;
 }
 
-export default function WorkingDirectory({ repoPath, status, onRefresh, categoryAccountId, selectedFile, selectedStaged, onSelectFile, width, settings }: Props) {
+export default function WorkingDirectory({ repoPath, status, onRefresh, onStashSaved, categoryAccountId, selectedFile, selectedStaged, onSelectFile, width, settings }: Props) {
   const [commitTitle, setCommitTitle] = useState("");
   const [commitDescription, setCommitDescription] = useState("");
   const commitTitleEdited = useRef(false);
@@ -153,6 +154,7 @@ export default function WorkingDirectory({ repoPath, status, onRefresh, category
       await api.stashSave(repoPath, stashMsg || "WIP stash");
       setStashMsg("");
       onRefresh();
+      onStashSaved?.();
       toast.success("Changes stashed");
     } catch (e) {
       toast.error(String(e));
