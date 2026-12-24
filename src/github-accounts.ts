@@ -16,6 +16,8 @@ export interface GitHubAccount {
 }
 
 const STORE_KEY = "github_accounts";
+/** Window event, so an open home page picks up accounts changed in the settings. */
+export const ACCOUNTS_CHANGED = "github-accounts-changed";
 const LEGACY_LS_KEY = "git_ui_github_accounts";
 
 export async function loadAccounts(): Promise<GitHubAccount[]> {
@@ -43,6 +45,7 @@ export async function loadAccounts(): Promise<GitHubAccount[]> {
 
 export async function saveAccounts(accounts: GitHubAccount[]): Promise<void> {
   await storeSet(STORE_KEY, accounts);
+  window.dispatchEvent(new Event(ACCOUNTS_CHANGED));
 }
 
 /** Tokens are only ever used for GitHub over HTTPS (not for SSH or other hosts). */
@@ -75,7 +78,14 @@ export async function resolveAuth(
   categoryAccountId: string | null | undefined,
   remote = "origin",
 ): Promise<Auth | undefined> {
-  const remoteUrl = await getRemoteUrl(repoPath, remote).catch(() => "");
+  return authForUrl(await getRemoteUrl(repoPath, remote).catch(() => ""), categoryAccountId);
+}
+
+/** Same as resolveAuth, for a repository that is not on disk yet. */
+export async function authForUrl(
+  remoteUrl: string,
+  categoryAccountId: string | null | undefined,
+): Promise<Auth | undefined> {
   if (!parseGitHubHttps(remoteUrl)) return undefined;
 
   const accounts = await loadAccounts();

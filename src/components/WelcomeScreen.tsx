@@ -4,7 +4,7 @@ import {
   RefreshCw, Search, SlidersHorizontal, SquareCheck, Terminal, Trash2, X,
 } from "lucide-react";
 import type { RecentRepo, RepoCategory } from "../types";
-import { loadAccounts } from "../github-accounts";
+import { ACCOUNTS_CHANGED, loadAccounts } from "../github-accounts";
 import type { GitHubAccount } from "../github-accounts";
 import { cloneRepo, openInExplorer, openTerminal } from "../api";
 import { useRepoIndicators } from "../useRepoIndicators";
@@ -529,7 +529,12 @@ export default function WelcomeScreen({
   const bodyRef = useRef<HTMLDivElement>(null);
   const { behind, scanning, rescan } = useRepoIndicators(recentRepos, onLocalChanges);
 
-  useEffect(() => { loadAccounts().then(setGhAccounts); }, []);
+  useEffect(() => {
+    const load = () => void loadAccounts().then(setGhAccounts);
+    load();
+    window.addEventListener(ACCOUNTS_CHANGED, load);
+    return () => window.removeEventListener(ACCOUNTS_CHANGED, load);
+  }, []);
 
   // Keep "4 min ago" correct.
   useEffect(() => {

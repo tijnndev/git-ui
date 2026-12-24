@@ -3,6 +3,7 @@ import type {
   Auth, BlameLine, BranchAheadBehind, BranchInfo, CommitInfo, Comparison, ConflictFile, DiffHunk, FileDiff,
   FileStatus, RebaseCommit, RebaseStep, ReflogEntry, RemoteInfo, RepoState, RepoSummary, StashInfo, TagInfo,
 } from "./types";
+import { withoutCredentials } from "./backup";
 import type { PullStrategy } from "./settings";
 
 // ── Reading ───────────────────────────────────────────────────────────────────
@@ -173,6 +174,13 @@ export const stashDrop = (repoPath: string, index: number) => invoke<void>("stas
 
 export const getRemotes = (repoPath: string) => invoke<RemoteInfo[]>("get_remotes", { repoPath });
 export const getRemoteUrl = (repoPath: string, remote: string) => invoke<string>("get_remote_url", { repoPath, remote });
+/** Where a repository can be cloned from, without credentials: origin, or else the first
+ *  remote. Rejects when there is no repository at `repoPath`. */
+export async function getMainRemote(repoPath: string): Promise<string | null> {
+  const remotes = await getRemotes(repoPath);
+  const url = (remotes.find((r) => r.name === "origin") ?? remotes[0])?.url;
+  return url ? withoutCredentials(url) : null;
+}
 export const addRemote = (repoPath: string, name: string, url: string) => invoke<void>("add_remote", { repoPath, name, url });
 export const removeRemote = (repoPath: string, name: string) => invoke<void>("remove_remote", { repoPath, name });
 
@@ -202,6 +210,11 @@ export const deleteRemoteBranch = (repoPath: string, remote: string, branch: str
 export const initRepo = (repoPath: string) => invoke<void>("init_repo", { repoPath });
 
 export const cloneRepo = (url: string, dest: string, auth?: Auth) => invoke<void>("clone_repo", { url, dest, auth });
+
+// ── Export & import ───────────────────────────────────────────────────────────
+
+export const saveExport = (path: string, contents: string) => invoke<void>("save_export", { path, contents });
+export const readExport = (path: string) => invoke<string>("read_export", { path });
 
 // ── Files and external programs ───────────────────────────────────────────────
 

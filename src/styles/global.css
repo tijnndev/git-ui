@@ -3910,6 +3910,154 @@ body {
   flex-shrink: 0;
   background: var(--bg-2);
 }
+/* ── Export & import ─────────────────────────────────────── */
+
+.backup-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.backup-warning {
+  color: var(--yellow);
+}
+
+.backup-result {
+  margin-top: 10px;
+  color: var(--text-secondary);
+}
+
+.import-modal {
+  width: 560px;
+  max-width: 95vw;
+  max-height: calc(100vh - 80px);
+}
+
+.import-modal > form {
+  display: contents;
+}
+
+.import-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-body > * {
+  flex-shrink: 0;
+}
+
+.import-body .settings-divider {
+  margin: 6px 0;
+}
+
+.import-body .settings-hint,
+.import-body .settings-sub-title {
+  margin: 0;
+}
+
+.import-body .import-sub-title {
+  margin-top: 8px;
+}
+
+.import-choice,
+.import-project,
+.import-folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.import-choice input,
+.import-project input {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.import-choice.disabled {
+  opacity: 0.55;
+}
+
+.import-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+}
+
+.import-project,
+.import-folder {
+  padding: 7px 10px;
+}
+
+.import-project + .import-project,
+.import-folder + .import-folder {
+  border-top: 1px solid var(--border);
+}
+
+.import-project-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.import-project-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-project-text small {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.import-project-text small.import-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.import-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.import-state {
+  width: 13px;
+  flex-shrink: 0;
+  display: flex;
+}
+
+.import-ok {
+  color: var(--green);
+  flex-shrink: 0;
+}
+
+.import-warn {
+  color: var(--yellow);
+  flex-shrink: 0;
+}
+
+.import-error,
+.import-project-text small.import-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--red);
+}
+
 .commit-actions-section .split-button {
   flex: 3 1 0;
   min-width: 0;

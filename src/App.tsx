@@ -24,6 +24,7 @@ import { loadSettings, saveSettings, DEFAULT_SETTINGS, applySettings } from "./s
 import { storeGet, storeSet } from "./store";
 import { nanoid } from "./nanoid";
 import * as api from "./api";
+import { mergeRepos } from "./backup";
 import { resolveAuth } from "./github-accounts";
 import { useToast } from "./toast";
 import { useDialogs } from "./dialogs";
@@ -437,6 +438,23 @@ export default function App() {
     [repoSummary?.head_branch, branches],
   );
 
+  // saveSettings is async but fire-and-forget is fine here
+  const updateSettings = (s: AppSettings) => { saveSettings(s); applySettings(s); setSettings(s); };
+  const settingsPage = showSettings && (
+    <SettingsPage
+      settings={settings}
+      categories={categories}
+      repos={recentRepos}
+      onSave={(s) => { updateSettings(s); setShowSettings(false); }}
+      onImport={(changes) => {
+        if (changes.settings) updateSettings(changes.settings);
+        if (changes.categories) saveCategories(changes.categories);
+        if (changes.repos) saveRecentRepos(mergeRepos(recentReposRef.current, changes.repos));
+      }}
+      onClose={() => setShowSettings(false)}
+    />
+  );
+
   if (!repoPath) {
     return (
       <div className="app">
@@ -465,13 +483,7 @@ export default function App() {
             }
           }}
         />
-        {showSettings && (
-          <SettingsPage
-            settings={settings}
-            onSave={(s) => { saveSettings(s); applySettings(s); setSettings(s); setShowSettings(false); }}  // saveSettings is async but fire-and-forget is fine here
-            onClose={() => setShowSettings(false)}
-          />
-        )}
+        {settingsPage}
       </div>
     );
   }
@@ -593,13 +605,7 @@ export default function App() {
           settings={settings}
         />
       </div>
-      {showSettings && (
-        <SettingsPage
-          settings={settings}
-          onSave={(s) => { saveSettings(s); applySettings(s); setSettings(s); setShowSettings(false); }}
-          onClose={() => setShowSettings(false)}
-        />
-      )}
+      {settingsPage}
       {fileHistoryPath && repoPath && (
         <FileHistory
           repoPath={repoPath}

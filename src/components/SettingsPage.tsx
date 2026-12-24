@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { X, RotateCcw, Palette, GitBranch, Type, Code, Github, Trash2, Plus, Sparkles, GitPullRequest } from "lucide-react";
+import { X, RotateCcw, Palette, GitBranch, Type, Code, Github, Trash2, Plus, Sparkles, GitPullRequest, ArrowRightLeft } from "lucide-react";
 import type { AppSettings, PullStrategy } from "../settings";
 import { DEFAULT_SETTINGS } from "../settings";
 import type { GitHubAccount } from "../github-accounts";
@@ -7,14 +7,21 @@ import { loadAccounts, saveAccounts } from "../github-accounts";
 import { nanoid } from "../nanoid";
 import ModalOverlay from "./ModalOverlay";
 import { useDialogs } from "../dialogs";
+import type { RecentRepo, RepoCategory } from "../types";
+import BackupSection from "./BackupSection";
+import type { ImportChanges } from "./ImportModal";
 
 interface Props {
   settings: AppSettings;
+  categories: RepoCategory[];
+  repos: RecentRepo[];
   onSave: (s: AppSettings) => void;
+  /** Imported data is stored at once, not with "Apply & Save". */
+  onImport: (changes: ImportChanges) => void;
   onClose: () => void;
 }
 
-type Section = "graph" | "git" | "theme" | "editor" | "css" | "accounts" | "ai";
+type Section = "graph" | "git" | "theme" | "editor" | "css" | "accounts" | "ai" | "backup";
 
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
   { id: "graph",    label: "Graph",         icon: <GitBranch size={14} /> },
@@ -24,6 +31,7 @@ const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
   { id: "css",      label: "Custom CSS",    icon: <Code      size={14} /> },
   { id: "ai",       label: "AI",            icon: <Sparkles  size={14} /> },
   { id: "accounts", label: "GitHub Accounts", icon: <Github  size={14} /> },
+  { id: "backup",   label: "Export & import", icon: <ArrowRightLeft size={14} /> },
 ];
 
 function ColorRow({
@@ -78,7 +86,7 @@ function ToggleRow({
 
 const EMPTY_NEW: Omit<GitHubAccount, "id"> = { label: "", username: "", token: "" };
 
-export default function SettingsPage({ settings, onSave, onClose }: Props) {
+export default function SettingsPage({ settings, categories, repos, onSave, onImport, onClose }: Props) {
   const { confirm } = useDialogs();
   const [draft, setDraft] = useState<AppSettings>({ ...settings });
   const [activeSection, setActiveSection] = useState<Section>("graph");
@@ -352,7 +360,7 @@ export default function SettingsPage({ settings, onSave, onClose }: Props) {
                 <p className="settings-hint" style={{ marginBottom: 12 }}>
                   Personal Access Tokens are used when pushing to GitHub. The matching
                   account is chosen by username; if none matches, the first is used.
-                  Tokens are stored locally in localStorage.
+                  Tokens are stored in the settings file of this app on this computer.
                 </p>
 
                 {/* Saved accounts list */}
@@ -449,6 +457,22 @@ export default function SettingsPage({ settings, onSave, onClose }: Props) {
                   Add account
                 </button>
               </div>
+            )}
+
+            {/* ── Export & import ───────────────────────────── */}
+            {activeSection === "backup" && (
+              <BackupSection
+                settings={settings}
+                unsaved={JSON.stringify(draft) !== JSON.stringify(settings)}
+                categories={categories}
+                repos={repos}
+                onImport={(changes) => {
+                  onImport(changes);
+                  // Otherwise "Apply & Save" would put the old values back.
+                  if (changes.settings) setDraft(changes.settings);
+                  if (changes.accounts) setAccounts(changes.accounts);
+                }}
+              />
             )}
           </div>
         </div>

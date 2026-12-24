@@ -1,3 +1,4 @@
+mod backup;
 mod cli;
 mod models;
 mod git_ops;
@@ -88,6 +89,8 @@ pub fn run() {
             reveal_file,
             apply_lines,
             get_remote_url,
+            save_export,
+            read_export,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

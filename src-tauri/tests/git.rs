@@ -2,6 +2,8 @@
 //! path so the tests do not need the Tauri runtime.
 #![allow(dead_code)]
 
+#[path = "../src/backup.rs"]
+mod backup;
 #[path = "../src/cli.rs"]
 mod cli;
 #[path = "../src/git_ops.rs"]
@@ -521,4 +523,20 @@ fn ignore_untrack_and_patch() {
     assert!(r.0.join("a.txt").exists());
     r.write("run.bat", "echo hi\n");
     assert!(workflow::open_file(r.p(), "run.bat").is_err());
+}
+
+#[test]
+fn export_files_only() {
+    let r = Repo::empty();
+    let path = |f: &str| r.0.join(f).to_str().unwrap().to_string();
+    backup::save(&path("e.json"), r#"{"app":"git-ui","data":"é"}"#).unwrap();
+    assert_eq!(backup::read(&path("e.json")).unwrap(), r#"{"app":"git-ui","data":"é"}"#);
+
+    assert!(backup::save(&path("e.json"), "{}").is_err());
+    assert!(backup::read(&path("e.json")).unwrap().contains("git-ui"), "a refused save leaves the file alone");
+    r.write("other.json", r#"{"token":"x"}"#);
+    r.write("text", "app git-ui");
+    for f in ["other.json", "text", "missing.json"] {
+        assert!(backup::read(&path(f)).is_err(), "{f}");
+    }
 }

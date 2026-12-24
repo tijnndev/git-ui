@@ -85,6 +85,14 @@ A lightweight, self-contained Git client built with [Tauri v2](https://tauri.app
 - Custom CSS field for arbitrary overrides
 - Animated menus and dialogs, which follow the reduced-motion setting of your system
 
+### Export & import
+- **Settings → Export & import** takes everything to another computer in one file: settings and theme, GitHub accounts, categories and your list of projects
+- The file is encrypted with a password you choose (AES-256-GCM, key from PBKDF2). You can also export without tokens and keys; that file needs no password and is readable JSON
+- Importing shows what is in the file first. Choose which parts to take over and where your project folders are on this computer
+- Projects that are already there are recognised, also under another folder name, and missing ones can be cloned from their remote
+- Nothing is removed, and importing the same file twice adds nothing twice
+- SSH keys, your global git configuration and uncommitted or unpushed work are not in the file
+
 ---
 
 ## Tech stack
@@ -158,6 +166,8 @@ git-ui/
 │   │   ├── Sidebar.tsx         # Branches / tags / remotes / stash
 │   │   ├── WorkingDirectory.tsx# Staging area & commit form
 │   │   ├── SettingsPage.tsx    # App settings & account management
+│   │   ├── BackupSection.tsx   # Export & import in the settings
+│   │   ├── ImportModal.tsx     # Preview, folder mapping, cloning missing projects
 │   │   ├── *Modal.tsx          # Rebase, reflog, compare, blame, confirm
 │   │   ├── RepoCard.tsx        # Repository on the home page
 │   │   ├── ModalOverlay.tsx    # Backdrop of every modal, with open/close animation
@@ -167,6 +177,7 @@ git-ui/
 │   ├── useRepoIndicators.ts    # Checks all repositories for changes
 │   ├── gitignore.ts            # Builds the .gitignore choices for a path
 │   ├── github-accounts.ts      # PAT storage & choosing the account per remote
+│   ├── backup.ts               # Export file: format, encryption, merging, paths
 │   ├── settings.ts             # AppSettings schema & defaults
 │   ├── api.ts                  # Typed wrappers around Tauri commands
 │   ├── store.ts                # tauri-plugin-store helpers
@@ -177,6 +188,7 @@ git-ui/
 │   │   ├── cli.rs              # Runs the git CLI, including credentials
 │   │   ├── git_ops.rs          # Status, diff, commits, branches, remotes, stash
 │   │   ├── workflow.rs         # Conflicts, partial staging, rebase, reflog, blame
+│   │   ├── backup.rs           # Reads and writes the export file
 │   │   ├── models.rs           # Serde structs shared with frontend
 │   │   └── lib.rs              # Tauri builder & command registration
 │   ├── tests/git.rs            # Integration tests

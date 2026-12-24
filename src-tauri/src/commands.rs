@@ -380,3 +380,13 @@ pub fn get_remote_url(repo_path: String, remote: String) -> Result<String, Strin
     let rem = repo.find_remote(&remote).map_err(|e| e.message().to_string())?;
     Ok(rem.url().unwrap_or("").to_string())
 }
+
+#[command(async)]
+pub fn save_export(path: String, contents: String) -> Result<(), String> {
+    crate::backup::save(&path, &contents)
+}
+
+#[command(async)]
+pub fn read_export(path: String) -> Result<String, String> {
+    crate::backup::read(&path)
+}
