@@ -1,9 +1,12 @@
 import { useState, useEffect } from "react";
-import { X, FileText, GitMerge, RotateCcw, Tag, ArrowDown, History, ChevronDown, Copy, GitBranch } from "lucide-react";
+import { X, FileText, GitMerge, RotateCcw, Tag, ArrowDown, History, ChevronDown, Copy, GitBranch, UserSearch } from "lucide-react";
 import type { CommitInfo, FileStatus, FileDiff } from "../types";
 import * as api from "../api";
 import DiffViewer from "./DiffViewer";
 import { useToast } from "../toast";
+import { useDialogs } from "../dialogs";
+import { useGitAction } from "../useGitAction";
+import { useContextMenu } from "./ContextMenu";
 
 interface Props {
   commit: CommitInfo;
@@ -11,9 +14,10 @@ interface Props {
   onClose: () => void;
   onRefresh: () => void;
   onOpenFileHistory: (filePath: string) => void;
+  onOpenBlame: (filePath: string, rev: string) => void;
 }
 
-export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onOpenFileHistory }: Props) {
+export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onOpenFileHistory, onOpenBlame }: Props) {
   const [files, setFiles] = useState<FileStatus[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
@@ -24,7 +28,19 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
   const [showResetMenu, setShowResetMenu] = useState(false);
   const [showBranchForm, setShowBranchForm] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
+  const [body, setBody] = useState("");
   const toast = useToast();
+  const { confirm } = useDialogs();
+  const openMenu = useContextMenu();
+  const run = useGitAction(repoPath, onRefresh);
+
+  useEffect(() => {
+    let cancelled = false;
+    setBody("");
+    api.getCommitMessage(repoPath, commit.oid)
+      .then((m) => { if (!cancelled) setBody(m.split("\n").slice(1).join("\n").trim()); }, () => {});
+    return () => { cancelled = true; };
+  }, [commit.oid, repoPath]);
 
   useEffect(() => {
     setFiles([]);
@@ -37,9 +53,8 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
     setSelectedFile(filePath);
     setLoadingDiff(true);
     try {
-      const diffs = await api.getDiff(repoPath, commit.oid);
-      const found = diffs.find((d) => d.path === filePath) ?? null;
-      setDiff(found);
+      const diffs = await api.getDiff(repoPath, { commitOid: commit.oid, filePath });
+      setDiff(diffs[0] ?? null);
     } catch (e) {
       console.error(e);
     } finally {
@@ -47,50 +62,35 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
     }
   };
 
-  const handleCherryPick = async () => {
-    try {
-      await api.cherryPick(repoPath, commit.oid);
-      toast.success(`Cherry-picked ${commit.short_oid}`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  };
+  const handleCherryPick = () =>
+    run(() => api.cherryPick(repoPath, commit.oid), `Cherry-picked ${commit.short_oid}`);
 
-  const handleRevert = async () => {
-    try {
-      await api.revertCommit(repoPath, commit.oid);
-      toast.success(`Reverted ${commit.short_oid}`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  };
+  const handleRevert = () =>
+    run(() => api.revertCommit(repoPath, commit.oid), `Reverted ${commit.short_oid}`);
 
   const handleReset = async (mode: "soft" | "mixed" | "hard") => {
+    setShowResetMenu(false);
     const label = { soft: "Soft", mixed: "Mixed", hard: "Hard" }[mode];
-    if (mode === "hard" && !confirm(`Hard reset to ${commit.short_oid}? All uncommitted changes will be lost.`)) return;
-    try {
-      await api.resetToCommit(repoPath, commit.oid, mode);
-      toast.success(`${label} reset to ${commit.short_oid}`);
-      setShowResetMenu(false);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
+    if (mode === "hard" && !await confirm({
+      title: "Hard reset", danger: true, confirmLabel: "Reset",
+      message: `Reset to ${commit.short_oid}? All uncommitted changes will be lost.`,
+    })) return;
+    await run(() => api.resetToCommit(repoPath, commit.oid, mode), `${label} reset to ${commit.short_oid}`);
   };
 
   const handleCheckoutCommit = async () => {
-    if (!confirm(`Checkout commit ${commit.short_oid}? HEAD will be detached.`)) return;
-    try {
-      await api.checkoutCommit(repoPath, commit.oid);
-      toast.success(`Checked out ${commit.short_oid} (detached HEAD)`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
+    if (!await confirm({
+      title: "Checkout commit", confirmLabel: "Checkout",
+      message: `Checkout ${commit.short_oid}? HEAD will be detached: new commits belong to no branch until you create one.`,
+    })) return;
+    await run(() => api.checkoutCommit(repoPath, commit.oid), `Checked out ${commit.short_oid} (detached HEAD)`);
   };
 
   const handleCreateTag = async () => {
-    if (!tagName.trim()) return;
-    try {
-      await api.createTag(repoPath, tagName.trim(), commit.oid, tagMsg.trim() || undefined);
-      toast.success(`Tag "${tagName.trim()}" created`);
+    const name = tagName.trim();
+    if (name && await run(() => api.createTag(repoPath, name, commit.oid, tagMsg.trim() || undefined), `Tag "${name}" created`)) {
       setTagName(""); setTagMsg(""); setShowTagForm(false);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
+    }
   };
 
   const handleCopySha = async () => {
@@ -99,14 +99,19 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
   };
 
   const handleCreateBranch = async () => {
-    if (!newBranchName.trim()) return;
-    try {
-      await api.createBranch(repoPath, newBranchName.trim(), commit.oid);
-      toast.success(`Branch "${newBranchName.trim()}" created`);
+    const name = newBranchName.trim();
+    if (name && await run(() => api.createBranch(repoPath, name, commit.oid), `Branch "${name}" created`)) {
       setNewBranchName(""); setShowBranchForm(false);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
+    }
   };
+
+  const openFileMenu = (e: React.MouseEvent, f: FileStatus) => openMenu(e, [
+    { label: "Show diff", icon: <FileText size={13} />, onClick: () => void loadDiff(f.path) },
+    { label: "File history", icon: <History size={13} />, onClick: () => onOpenFileHistory(f.path) },
+    f.status !== "deleted" && { label: "Blame at this commit", icon: <UserSearch size={13} />, onClick: () => onOpenBlame(f.path, commit.oid) },
+    "separator",
+    { label: "Copy path", icon: <Copy size={13} />, onClick: () => void navigator.clipboard.writeText(f.path) },
+  ], f.path);
 
   const date = new Date(commit.timestamp * 1000);
 
@@ -115,6 +120,7 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
       <div className="commit-detail-header">
         <div className="commit-meta">
           <div className="commit-message-full">{commit.message}</div>
+          {body && <div className="commit-message-body">{body}</div>}
           <div className="commit-info-row">
             <span className="commit-author">{commit.author_name} &lt;{commit.author_email}&gt;</span>
             <span className="commit-date">{date.toLocaleString()}</span>
@@ -213,6 +219,7 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
               key={f.path}
               className={`file-item ${selectedFile === f.path ? "selected" : ""}`}
               onClick={() => loadDiff(f.path)}
+              onContextMenu={(e) => openFileMenu(e, f)}
             >
               <span className={`status-badge status-${f.status}`}>{f.status[0].toUpperCase()}</span>
               <FileText size={12} />

@@ -2,6 +2,9 @@
 
 import { storeGet, storeSet } from "./store";
 
+/** "config" follows pull.rebase / pull.ff from the user's git config. */
+export type PullStrategy = "config" | "merge" | "rebase" | "ff-only";
+
 export interface AppSettings {
   // ── Graph ─────────────────────────────────────────────────
   graphRowHeight: number;      // px per row  (default 36)
@@ -11,6 +14,14 @@ export interface AppSettings {
   showAuthorCol: boolean;
   showDateCol: boolean;
   showHashCol: boolean;
+  graphShowRemotes: boolean;   // include commits that only exist on remote branches
+
+  // ── Git behaviour ─────────────────────────────────────────
+  pullStrategy: PullStrategy;
+  fetchPrune: boolean;         // drop remote branches that were deleted on the server
+  stashIncludeUntracked: boolean;
+  /** Command used for "Open in editor", e.g. code or cursor */
+  externalEditor: string;
 
   // ── Editor / Diff ─────────────────────────────────────────
   diffFontSize: number;        // px (default 12)
@@ -49,6 +60,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showAuthorCol: true,
   showDateCol: true,
   showHashCol: true,
+  graphShowRemotes: true,
+
+  pullStrategy: "config",
+  fetchPrune: true,
+  stashIncludeUntracked: true,
+  externalEditor: "code",
 
   diffFontSize: 12,
   monoFont: '"Cascadia Code", "Fira Code", "JetBrains Mono", Consolas, monospace',

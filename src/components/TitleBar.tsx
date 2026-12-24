@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FolderOpen, RefreshCw, Minus, Square, X, GitBranch, LayoutGrid, Settings, Download, Terminal } from "lucide-react";
+import { FolderOpen, RefreshCw, Minus, Square, X, GitBranch, LayoutGrid, Settings, Download, Terminal, GitCompare, History } from "lucide-react";
 import * as api from "../api";
 
 // Stable reference - created once at module load, not per render
@@ -13,11 +13,14 @@ interface Props {
   onGoHome: (() => void) | null;
   onOpenSettings: () => void;
   onPull?: () => void;
+  onPullMenu?: (e: React.MouseEvent) => void;
+  onCompare?: () => void;
+  onReflog?: () => void;
   pulling?: boolean;
   pullTooltip?: string;
 }
 
-export default function TitleBar({ title, repoPath, onOpenRepo, onRefresh, onGoHome, onOpenSettings, onPull, pulling, pullTooltip }: Props) {
+export default function TitleBar({ title, repoPath, onOpenRepo, onRefresh, onGoHome, onOpenSettings, onPull, onPullMenu, onCompare, onReflog, pulling, pullTooltip }: Props) {
 
   return (
     <div className="titlebar">
@@ -39,12 +42,24 @@ export default function TitleBar({ title, repoPath, onOpenRepo, onRefresh, onGoH
             <LayoutGrid size={14} />
           </button>
         )}
-        <button className="titlebar-btn" onClick={onOpenRepo} title="Open Repository">
-          <FolderOpen size={14} />
-        </button>
+        {repoPath && (
+          <button className="titlebar-btn" onClick={onOpenRepo} title="Open Repository">
+            <FolderOpen size={14} />
+          </button>
+        )}
         {repoPath && onPull && (
-          <button className="titlebar-btn" onClick={onPull} disabled={pulling} title={pullTooltip ?? "Pull"}>
+          <button className="titlebar-btn" onClick={onPull} onContextMenu={onPullMenu} disabled={pulling} title={`${pullTooltip ?? "Pull"}\nRight-click for more options`}>
             <Download size={14} />
+          </button>
+        )}
+        {repoPath && onCompare && (
+          <button className="titlebar-btn" onClick={onCompare} title="Compare branches">
+            <GitCompare size={14} />
+          </button>
+        )}
+        {repoPath && onReflog && (
+          <button className="titlebar-btn" onClick={onReflog} title="Undo history (reflog)">
+            <History size={14} />
           </button>
         )}
         {repoPath && (
@@ -57,7 +72,7 @@ export default function TitleBar({ title, repoPath, onOpenRepo, onRefresh, onGoH
             <RefreshCw size={14} className={pulling ? "spin" : ""} />
           </button>
         )}
-        <button className="titlebar-btn" onClick={onOpenSettings} title="Settings">
+        <button className={`titlebar-btn${repoPath ? "" : " quiet"}`} onClick={onOpenSettings} title="Settings">
           <Settings size={14} />
         </button>
       </div>

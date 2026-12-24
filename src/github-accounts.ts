@@ -5,6 +5,8 @@
 // between `tauri dev` (http://localhost:…) and the production app (tauri://localhost).
 
 import { storeGet, storeSet } from "./store";
+import { getRemoteUrl } from "./api";
+import type { Auth } from "./types";
 
 export interface GitHubAccount {
   id: string;        // random uuid
@@ -43,17 +45,14 @@ export async function saveAccounts(accounts: GitHubAccount[]): Promise<void> {
   await storeSet(STORE_KEY, accounts);
 }
 
-/** Inject credentials into a GitHub HTTPS remote URL.
- *  e.g. https://github.com/foo/bar.git  →  https://username:token@github.com/foo/bar.git */
-export function injectToken(remoteUrl: string, account: GitHubAccount): string {
+/** Tokens are only ever used for GitHub over HTTPS (not for SSH or other hosts). */
+function parseGitHubHttps(remoteUrl: string): URL | null {
   try {
     const u = new URL(remoteUrl);
-    if (!u.hostname.endsWith("github.com")) return remoteUrl;
-    u.username = encodeURIComponent(account.username);
-    u.password = encodeURIComponent(account.token);
-    return u.toString();
+    const isGitHub = u.hostname === "github.com" || u.hostname.endsWith(".github.com");
+    return u.protocol === "https:" && isGitHub ? u : null;
   } catch {
-    return remoteUrl;
+    return null; // e.g. git@github.com:owner/repo.git
   }
 }
 
@@ -63,14 +62,39 @@ export function findAccountForUrl(
   remoteUrl: string,
   accounts: GitHubAccount[],
 ): GitHubAccount | null {
-  if (accounts.length === 0) return null;
-  try {
-    const u = new URL(remoteUrl);
-    if (!u.hostname.endsWith("github.com")) return null;
-    const path = u.pathname.toLowerCase();
-    const match = accounts.find((a) => path.startsWith(`/${a.username.toLowerCase()}/`));
-    return match ?? accounts[0];
-  } catch {
-    return accounts[0];
+  const u = parseGitHubHttps(remoteUrl);
+  if (!u || accounts.length === 0) return null;
+  const path = u.pathname.toLowerCase();
+  return accounts.find((a) => path.startsWith(`/${a.username.toLowerCase()}/`)) ?? accounts[0];
+}
+
+/** Credentials for talking to `remote`: the category's account if one is assigned,
+ *  otherwise the best match. `undefined` when the remote needs none of our accounts. */
+export async function resolveAuth(
+  repoPath: string,
+  categoryAccountId: string | null | undefined,
+  remote = "origin",
+): Promise<Auth | undefined> {
+  const remoteUrl = await getRemoteUrl(repoPath, remote).catch(() => "");
+  if (!parseGitHubHttps(remoteUrl)) return undefined;
+
+  const accounts = await loadAccounts();
+  if (categoryAccountId) {
+    const assigned = accounts.find((a) => a.id === categoryAccountId);
+    // A silent fallback could push with the wrong account.
+    if (!assigned) {
+      throw "No GitHub account found for this category. Go to Settings → GitHub Accounts and re-add your account.";
+    }
+    return { username: assigned.username, token: assigned.token };
   }
+  const account = findAccountForUrl(remoteUrl, accounts);
+  return account ? { username: account.username, token: account.token } : undefined;
+}
+
+/** Web address of a GitHub remote (HTTPS or SSH), without credentials. */
+export function gitHubWebUrl(remoteUrl: string): string | null {
+  const ssh = remoteUrl.match(/^(?:ssh:\/\/)?git@github\.com[:/](.+?)(?:\.git)?\/?$/);
+  if (ssh) return `https://github.com/${ssh[1]}`;
+  const u = parseGitHubHttps(remoteUrl);
+  return u ? `https://${u.hostname}${u.pathname.replace(/(\.git)?\/?$/, "")}` : null;
 }

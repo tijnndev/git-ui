@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { AlertTriangle, X } from "lucide-react";
+import ModalOverlay from "./ModalOverlay";
 
 interface Props {
   title: string;
@@ -32,7 +33,7 @@ export default function ConfirmModal({
   }, [onCancel]);
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
+    <ModalOverlay onClick={onCancel}>
       <div
         className="modal confirm-modal"
         onClick={(e) => e.stopPropagation()}
@@ -60,6 +61,6 @@ export default function ConfirmModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

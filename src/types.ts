@@ -27,15 +27,23 @@ export interface DiffLine {
   content: string;
   old_lineno: number | null;
   new_lineno: number | null;
+  /** Last line of the file, without a trailing newline. */
+  no_newline: boolean;
 }
 
 export interface DiffHunk {
   header: string;
+  old_start: number;
+  new_start: number;
   lines: DiffLine[];
 }
 
 export interface FileDiff {
   path: string;
+  status: string;
+  binary: boolean;
+  /** Not valid UTF-8: can be shown, but not staged line by line. */
+  lossy: boolean;
   hunks: DiffHunk[];
 }
 
@@ -69,7 +77,7 @@ export interface RecentRepo {
   lastOpened: number;
   pinned: boolean;
   categoryId?: string | null;
-  /** Cached from last open; refreshed in the background on the launchpad. */
+  /** Last known state; the launchpad checks it again. */
   hasLocalChanges?: boolean;
 }
 
@@ -86,4 +94,65 @@ export interface BranchAheadBehind {
   upstream: string;
   ahead: number;
   behind: number;
+}
+
+export interface Auth {
+  username: string;
+  token: string;
+}
+
+export interface RepoState {
+  operation: "none" | "merge" | "rebase" | "cherry-pick" | "revert" | "bisect" | "am";
+  step: number | null;
+  total: number | null;
+  conflicts: number;
+  message: string | null;
+  remotes_with_secret: string[];
+}
+
+export interface ConflictFile {
+  path: string;
+  content: string | null;
+  has_ours: boolean;
+  has_theirs: boolean;
+}
+
+export interface ReflogEntry {
+  index: number;
+  oid: string;
+  short_oid: string;
+  message: string;
+  timestamp: number;
+}
+
+export interface RebaseCommit {
+  oid: string;
+  short_oid: string;
+  message: string;
+  author_name: string;
+}
+
+export type RebaseAction = "pick" | "squash" | "fixup" | "drop";
+
+export interface RebaseStep {
+  oid: string;
+  action: RebaseAction;
+  message: string | null;
+}
+
+export interface Comparison {
+  ahead: CommitInfo[];
+  behind: CommitInfo[];
+  ahead_count: number;
+  behind_count: number;
+  files: FileStatus[];
+}
+
+export interface BlameLine {
+  oid: string;
+  author: string;
+  timestamp: number;
+  summary: string;
+  line: number;
+  content: string;
 }

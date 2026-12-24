@@ -1,31 +1,25 @@
-import { useState, useRef, useEffect, useMemo, useCallback, memo } from "react";
-import { FolderOpen, FolderPlus, Star, Trash2, GitBranch, Clock, Plus, Tag, Edit2, Key, X, CheckSquare, Square, MoveRight, Search, Download, FolderSearch, FolderCog, RefreshCw } from "lucide-react";
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import {
+  Check, Copy, Download, FolderInput, FolderOpen, FolderPlus, FolderSearch, GitBranch, Key, Pencil, Pin, PinOff, Plus,
+  RefreshCw, Search, SlidersHorizontal, SquareCheck, Terminal, Trash2, X,
+} from "lucide-react";
 import type { RecentRepo, RepoCategory } from "../types";
-import { loadAccounts, injectToken } from "../github-accounts";
+import { loadAccounts } from "../github-accounts";
 import type { GitHubAccount } from "../github-accounts";
-import { isRepoDirty, cloneRepo, openInExplorer, getHeadBehind } from "../api";
+import { cloneRepo, openInExplorer, openTerminal } from "../api";
+import { useRepoIndicators } from "../useRepoIndicators";
 import { open } from "@tauri-apps/plugin-dialog";
 import { matchesSearch } from "../search";
+import ModalOverlay from "./ModalOverlay";
+import { useDialogs } from "../dialogs";
+import { useToast } from "../toast";
+import { useContextMenu, type MenuEntry } from "./ContextMenu";
+import RepoCard from "./RepoCard";
 
 const PRESET_COLORS = [
   "#009280", "#6366f1", "#f05050", "#e8b84b",
   "#00c896", "#818cf8", "#f97316", "#ec4899",
 ];
-
-// ── Helpers ──────────────────────────────────────────────────
-
-function relativeTime(ts: number): string {
-  const diff = Date.now() - ts;
-  const minutes = Math.floor(diff / 60000);
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
-  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
 
 // ── Clone Dialog ─────────────────────────────────────────────
 
@@ -167,15 +161,16 @@ function CloneDialog({ onClose, onCloned, existingRepoNames, categories }: Clone
 
   const handleClone = async () => {
     if (!selected || !dest || !folderName) return;
-    let url = useSSH ? selected.ssh_url : selected.clone_url;
-    if (!useSSH && selectedAccount) {
-      url = injectToken(url, selectedAccount);
-    }
+    const url = useSSH ? selected.ssh_url : selected.clone_url;
+    // Passed separately so the token never ends up in .git/config.
+    const auth = !useSSH && selectedAccount
+      ? { username: selectedAccount.username, token: selectedAccount.token }
+      : undefined;
     const finalDest = dest.replace(/\\/g, "/") + "/" + folderName;
     setCloning(true);
     setCloneError(null);
     try {
-      await cloneRepo(url, finalDest);
+      await cloneRepo(url, finalDest, auth);
       onCloned(finalDest, categoryId);
     } catch (e) {
       setCloneError(String(e));
@@ -185,7 +180,7 @@ function CloneDialog({ onClose, onCloned, existingRepoNames, categories }: Clone
   };
 
   return (
-    <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <ModalOverlay onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal clone-modal">
         <div className="modal-header">
           <span>Clone Repository</span>
@@ -352,7 +347,7 @@ function CloneDialog({ onClose, onCloned, existingRepoNames, categories }: Clone
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 
@@ -382,7 +377,7 @@ function CategoryForm({ initial, onSave, onClose }: CategoryFormProps) {
   };
 
   return (
-    <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <ModalOverlay onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal category-form-modal">
         <div className="modal-header">
           <span>{initial ? "Edit Category" : "New Category"}</span>
@@ -445,131 +440,34 @@ function CategoryForm({ initial, onSave, onClose }: CategoryFormProps) {
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 
-// ── Repo Card ────────────────────────────────────────────────
+// ── Status bar ───────────────────────────────────────────────
 
-interface RepoCardProps {
-  repo: RecentRepo;
-  categories: RepoCategory[];
-  selected: boolean;
-  selectionActive: boolean;
-  hasDirty: boolean;
-  hasBehind: boolean;
-  onOpen: () => void;
-  onPin: () => void;
-  onRemove: () => void;
-  onAssignCategory: (categoryId: string | null) => void;
-  onToggleSelect: () => void;
-  assignOpen: boolean;
-  onOpenAssign: (e: React.MouseEvent) => void;
+/** Shows the path of the repository under the pointer or focus. Keeps its own state, so
+ *  moving over the cards does not render the whole page. */
+function StatusBar({ area, children }: { area: React.RefObject<HTMLElement>; children: React.ReactNode }) {
+  const [path, setPath] = useState<string | null>(null);
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const show = (e: Event) => setPath((e.target as Element).closest?.("[data-path]")?.getAttribute("data-path") ?? null);
+    const clear = () => setPath(null);
+    el.addEventListener("mouseover", show);
+    el.addEventListener("focusin", show);
+    el.addEventListener("mouseleave", clear);
+    el.addEventListener("focusout", clear);
+    return () => {
+      el.removeEventListener("mouseover", show);
+      el.removeEventListener("focusin", show);
+      el.removeEventListener("mouseleave", clear);
+      el.removeEventListener("focusout", clear);
+    };
+  }, [area]);
+  return <div className="home-status">{path ?? children}</div>;
 }
-
-const RepoCard = memo(function RepoCard({ repo, categories, selected, selectionActive, hasDirty, hasBehind, onOpen, onPin, onRemove, onAssignCategory, onToggleSelect, assignOpen, onOpenAssign }: RepoCardProps) {
-  const category = categories.find((c) => c.id === repo.categoryId);
-
-  return (
-    <div
-      className={`launchpad-card${assignOpen ? " assign-active" : ""}${selected ? " card-selected" : ""}`}
-      onClick={(e) => {
-        if (selectionActive) { e.stopPropagation(); onToggleSelect(); return; }
-        onOpen();
-      }}
-      style={category ? { borderLeftColor: category.color, borderLeftWidth: 3 } : undefined}
-    >
-      {/* Selection checkbox overlay */}
-      <button
-        className={`card-select-btn${selected ? " visible" : ""}`}
-        title={selected ? "Deselect" : "Select"}
-        onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
-      >
-        {selected ? <CheckSquare size={14} /> : <Square size={14} />}
-      </button>
-
-      <div
-        className="launchpad-card-icon"
-        style={category ? { background: `${category.color}22`, color: category.color } : undefined}
-      >
-        <GitBranch size={22} />
-      </div>
-      <div className="launchpad-card-info">
-        <div className="launchpad-card-name">
-          <span className="launchpad-card-name-text">{repo.name}</span>
-          {hasDirty && <span className="repo-dirty-dot" title="Uncommitted changes" />}
-          {hasBehind && <span className="repo-behind-dot" title="Commits to pull" />}
-        </div>
-        <div className="launchpad-card-path">{repo.path}</div>
-        <div className="launchpad-card-meta">
-          <Clock size={11} />
-          {relativeTime(repo.lastOpened)}
-          {category && (
-            <span className="card-category-badge" style={{ background: `${category.color}22`, color: category.color }}>
-              <span className="category-dot-sm" style={{ background: category.color }} />
-              {category.name}
-            </span>
-          )}
-        </div>
-      </div>
-      <div className="launchpad-card-actions" onClick={(e) => e.stopPropagation()}>
-        <div className="assign-wrapper">
-          <button
-            className="launchpad-action-btn"
-            title="Assign to category"
-            onClick={onOpenAssign}
-          >
-            <Tag size={13} />
-          </button>
-          {assignOpen && (
-            <div className="assign-dropdown">
-              <div className="assign-dropdown-title">Assign to category</div>
-              <button
-                className={`assign-option${!repo.categoryId ? " active" : ""}`}
-                onMouseDown={(e) => { e.stopPropagation(); onAssignCategory(null); }}
-              >
-                <span className="category-dot-sm" style={{ background: "var(--text-muted)" }} />
-                None
-              </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  className={`assign-option${repo.categoryId === cat.id ? " active" : ""}`}
-                  onMouseDown={(e) => { e.stopPropagation(); onAssignCategory(cat.id); }}
-                >
-                  <span className="category-dot-sm" style={{ background: cat.color }} />
-                  {cat.name}
-                  {cat.accountId && <Key size={10} style={{ marginLeft: "auto", color: "var(--text-muted)" }} />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <button
-          className={`launchpad-action-btn ${repo.pinned ? "pinned" : ""}`}
-          title={repo.pinned ? "Unpin" : "Pin"}
-          onClick={onPin}
-        >
-          <Star size={13} fill={repo.pinned ? "currentColor" : "none"} />
-        </button>
-        <button
-          className="launchpad-action-btn"
-          title="Open in Explorer"
-          onClick={() => openInExplorer(repo.path).catch(() => { })}
-        >
-          <FolderCog size={13} />
-        </button>
-        <button
-          className="launchpad-action-btn danger"
-          title="Remove from list"
-          onClick={onRemove}
-        >
-          <Trash2 size={13} />
-        </button>
-      </div>
-    </div>
-  );
-});
 
 // ── Main Component ────────────────────────────────────────────
 
@@ -587,391 +485,345 @@ interface Props {
   onAssignCategory: (repoPath: string, categoryId: string | null) => void;
   onBulkAssignCategory: (paths: string[], categoryId: string | null) => void;
   onAddToLaunchpad: (path: string, categoryId?: string | null) => void;
+  onLocalChanges: (path: string, dirty: boolean) => void;
 }
+
+type Filter = "all" | "dirty" | "clean";
+
+/** A category, or the repositories without one (id null). */
+interface Group {
+  id: string | null;
+  name: string;
+  color?: string;
+  category?: RepoCategory;
+  repos: RecentRepo[];
+}
+
+const MIN_CARD_WIDTH = 300;
+const GRID_GAP = 10;
+/** Rows shown per category before "Show all". */
+const COLLAPSED_ROWS = 3;
 
 export default function WelcomeScreen({
   onOpenRepo, onOpenMultiple, recentRepos, categories,
   onSelectRecent, onPinToggle, onRemove,
   onCreateCategory, onUpdateCategory, onDeleteCategory, onAssignCategory, onBulkAssignCategory,
-  onAddToLaunchpad,
+  onAddToLaunchpad, onLocalChanges,
 }: Props) {
+  const { confirm } = useDialogs();
+  const openMenu = useContextMenu();
+  const toast = useToast();
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [showCloneDialog, setShowCloneDialog] = useState(false);
   const [editingCategory, setEditingCategory] = useState<RepoCategory | null>(null);
-  const [assignDropdownFor, setAssignDropdownFor] = useState<string | null>(null);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
-  const [bulkMenuOpen, setBulkMenuOpen] = useState(false);
-  const bulkMenuRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
-  const [filterMode, setFilterMode] = useState<"all" | "dirty" | "clean">("all");
-  const cachedDirtyPaths = useMemo(
-    () => new Set(recentRepos.filter((r) => r.hasLocalChanges).map((r) => r.path)),
-    [recentRepos]
-  );
-  /** Non-null after a manual refresh; otherwise use {@link cachedDirtyPaths}. */
-  const [dirtyPaths, setDirtyPaths] = useState<Set<string> | null>(null);
-  const [behindPaths, setBehindPaths] = useState<Set<string> | null>(null);
-  const [scanningStatus, setScanningStatus] = useState(false);
-  const scanningRef = useRef(false);
+  const [filter, setFilter] = useState<Filter>("all");
+  /** Group chosen in the sidebar; undefined shows everything. */
+  const [scope, setScope] = useState<string | null | undefined>(undefined);
+  const [expanded, setExpanded] = useState<Set<string | null>>(new Set());
+  const [columns, setColumns] = useState(3);
+  const [now, setNow] = useState(Date.now);
   const [ghAccounts, setGhAccounts] = useState<GitHubAccount[]>([]);
-
-  const emptyBehind = useMemo(() => new Set<string>(), []);
-  const displayDirtyPaths = dirtyPaths ?? cachedDirtyPaths;
-  const displayBehindPaths = behindPaths ?? emptyBehind;
-
-  const cacheKey = useMemo(
-    () => recentRepos.map((r) => `${r.path}\t${r.hasLocalChanges ? 1 : 0}`).join("\n"),
-    [recentRepos]
-  );
-
-  // Drop manual refresh results when cache updates (e.g. after opening a repo).
-  useEffect(() => {
-    setDirtyPaths(null);
-    setBehindPaths(null);
-  }, [cacheKey]);
-
-  const refreshRepoStatus = useCallback(async () => {
-    if (scanningRef.current) return;
-    scanningRef.current = true;
-    setScanningStatus(true);
-    const paths = recentRepos.map((r) => r.path);
-    const dirty = new Set<string>();
-    const behind = new Set<string>();
-    try {
-      for (const p of paths) {
-        try {
-          if (await isRepoDirty(p)) dirty.add(p);
-        } catch {
-          // skip missing repos
-        }
-        await new Promise<void>((r) => setTimeout(r, 0));
-      }
-      setDirtyPaths(dirty);
-      for (const p of paths) {
-        try {
-          if ((await getHeadBehind(p)) > 0) behind.add(p);
-        } catch {
-          // skip
-        }
-        await new Promise<void>((r) => setTimeout(r, 0));
-      }
-      setBehindPaths(behind);
-    } finally {
-      scanningRef.current = false;
-      setScanningStatus(false);
-    }
-  }, [recentRepos]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const { behind, scanning, rescan } = useRepoIndicators(recentRepos, onLocalChanges);
 
   useEffect(() => { loadAccounts().then(setGhAccounts); }, []);
 
+  // Keep "4 min ago" correct.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // The number of columns also decides how many cards a collapsed category shows.
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => {
+      const style = getComputedStyle(el);
+      const width = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      setColumns(Math.min(5, Math.max(1, Math.floor((width + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)))));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const clearSelection = () => setSelectedPaths(new Set());
+  const selecting = selectedPaths.size > 0;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key !== "f") return;
       const target = e.target;
-      if (
-        (target instanceof HTMLInputElement && target !== searchInputRef.current) ||
-        target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
-      ) {
-        return;
+      const inOtherField = target !== searchInputRef.current && (
+        target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+        || (target instanceof HTMLElement && target.isContentEditable));
+      if (inOtherField) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === "f") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
       }
-      e.preventDefault();
-      searchInputRef.current?.focus();
-      searchInputRef.current?.select();
+      if (e.key === "Escape") setSelectedPaths((prev) => (prev.size ? new Set() : prev));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const selectionActive = selectedPaths.size > 0;
+  const toggleSelect = (path: string) => setSelectedPaths((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(path)) next.add(path);
+    return next;
+  });
 
-  const toggleSelect = (path: string) => {
-    setSelectedPaths((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path); else next.add(path);
-      return next;
-    });
-  };
+  // ── Groups ──────────────────────────────────────────────────
 
-  const clearSelection = () => { setSelectedPaths(new Set()); setBulkMenuOpen(false); };
-
-  const bulkMove = (categoryId: string | null) => {
-    onBulkAssignCategory([...selectedPaths], categoryId);
-    clearSelection();
-  };
+  const groupOf = (r: RecentRepo) => (categories.some((c) => c.id === r.categoryId) ? r.categoryId! : null);
+  const allGroups: Group[] = categories.map((c) => ({
+    id: c.id, name: c.name, color: c.color, category: c, repos: recentRepos.filter((r) => r.categoryId === c.id),
+  }));
+  const loose = recentRepos.filter((r) => groupOf(r) === null);
+  if (loose.length > 0) allGroups.push({ id: null, name: categories.length ? "Uncategorized" : "Repositories", repos: loose });
 
   const query = search.trim();
-  const filteredRepos = (() => {
-    let repos = query
-      ? recentRepos.filter((r) => matchesSearch(r.name, query) || matchesSearch(r.path, query))
-      : recentRepos;
-    if (filterMode === "dirty") repos = repos.filter((r) => displayDirtyPaths.has(r.path));
-    if (filterMode === "clean") repos = repos.filter((r) => !displayDirtyPaths.has(r.path));
-    return repos;
-  })();
+  const matches = (r: RecentRepo) =>
+    (!query || matchesSearch(r.name, query) || matchesSearch(r.path, query))
+    && (filter === "all" || !!r.hasLocalChanges === (filter === "dirty"));
+  const narrowed = !!query || filter !== "all";
 
-  const categoryRepos = new Map<string, RecentRepo[]>();
-  const uncategorized: RecentRepo[] = [];
-  for (const repo of filteredRepos) {
-    if (repo.categoryId && categories.some((c) => c.id === repo.categoryId)) {
-      const arr = categoryRepos.get(repo.categoryId) ?? [];
-      arr.push(repo);
-      categoryRepos.set(repo.categoryId, arr);
-    } else {
-      uncategorized.push(repo);
+  const scoped = allGroups.find((g) => g.id === scope);
+  const groups = (scoped ? [scoped] : allGroups)
+    .map((g) => ({ ...g, repos: g.repos.filter(matches).sort((a, b) => Number(b.pinned) - Number(a.pinned)) }))
+    .filter((g) => !narrowed || g.repos.length > 0);
+  const firstMatch = groups[0]?.repos[0];
+
+  const recent = !scoped && !narrowed && recentRepos.length > 3
+    ? [...recentRepos].sort((a, b) => b.lastOpened - a.lastOpened).slice(0, Math.min(4, Math.max(2, columns)))
+    : [];
+  const dirtyCount = recentRepos.filter((r) => r.hasLocalChanges).length;
+
+  // ── Menus ───────────────────────────────────────────────────
+
+  const run = (action: Promise<void>) => { action.catch((e) => toast.error(String(e))); };
+
+  const removeCategory = async (cat: RepoCategory) => {
+    if (await confirm({
+      title: "Delete category", confirmLabel: "Delete", danger: true,
+      message: `Delete category "${cat.name}"? Repositories will become uncategorized.`,
+    })) onDeleteCategory(cat.id);
+  };
+
+  /** Choices for "Move to category"; `current` gets a check mark. */
+  const categoryItems = (current: string | null | undefined, move: (id: string | null) => void): MenuEntry[] => [
+    ...categories.map((c) => ({
+      label: c.name,
+      icon: current === c.id ? <Check size={13} /> : <span className="category-swatch" style={{ background: c.color }} />,
+      onClick: () => move(c.id),
+    })),
+    categories.length > 0 && "separator",
+    { label: "Uncategorized", icon: current === null ? <Check size={13} /> : <span className="category-swatch" />, onClick: () => move(null) },
+    { label: "New category…", icon: <Plus size={13} />, onClick: () => setShowCategoryForm(true) },
+  ];
+
+  const moveSelection = (id: string | null) => { onBulkAssignCategory([...selectedPaths], id); clearSelection(); };
+
+  const openRepoMenu = (e: React.MouseEvent, repo: RecentRepo) => {
+    if (selecting && selectedPaths.has(repo.path) && selectedPaths.size > 1) {
+      openMenu(e, [
+        { label: "Move to category", icon: <FolderInput size={13} />, submenu: categoryItems(undefined, moveSelection) },
+        { label: "Clear selection", icon: <X size={13} />, onClick: clearSelection },
+      ], `${selectedPaths.size} repositories selected`);
+      return;
     }
-  }
+    openMenu(e, [
+      { label: "Open", icon: <GitBranch size={13} />, onClick: () => onSelectRecent(repo.path) },
+      { label: "Open terminal", icon: <Terminal size={13} />, onClick: () => run(openTerminal(repo.path)) },
+      { label: "Show in folder", icon: <FolderOpen size={13} />, onClick: () => run(openInExplorer(repo.path)) },
+      { label: "Copy path", icon: <Copy size={13} />, onClick: () => run(navigator.clipboard.writeText(repo.path)) },
+      "separator",
+      { label: repo.pinned ? "Unpin" : "Pin to top", icon: repo.pinned ? <PinOff size={13} /> : <Pin size={13} />, onClick: () => onPinToggle(repo.path) },
+      { label: "Move to category", icon: <FolderInput size={13} />, submenu: categoryItems(groupOf(repo), (id) => onAssignCategory(repo.path, id)) },
+      { label: selectedPaths.has(repo.path) ? "Deselect" : "Select", icon: <SquareCheck size={13} />, hint: "Ctrl+click", onClick: () => toggleSelect(repo.path) },
+      "separator",
+      { label: "Remove from list", icon: <Trash2 size={13} />, danger: true, onClick: () => onRemove(repo.path) },
+    ], repo.name);
+  };
 
-  const pinned = filteredRepos.filter((r) => r.pinned);
-  const recentUnpinned = filteredRepos.filter((r) => !r.pinned);
+  const openCategoryMenu = (e: React.MouseEvent, cat: RepoCategory) => openMenu(e, [
+    { label: "Edit category…", icon: <Pencil size={13} />, onClick: () => setEditingCategory(cat) },
+    { label: "Delete category…", icon: <Trash2 size={13} />, danger: true, onClick: () => void removeCategory(cat) },
+  ], cat.name);
 
-  function renderCard(repo: RecentRepo) {
+  const openFilterMenu = (e: React.MouseEvent) => {
+    const option = (value: Filter, label: string, count: number) => ({
+      label, hint: String(count), icon: filter === value && <Check size={13} />, onClick: () => setFilter(value),
+    });
+    openMenu(e, [
+      option("all", "All repositories", recentRepos.length),
+      option("dirty", "With uncommitted changes", dirtyCount),
+      option("clean", "Without changes", recentRepos.length - dirtyCount),
+    ]);
+  };
+
+  // ── Rendering ───────────────────────────────────────────────
+
+  const card = (repo: RecentRepo, large = false) => (
+    <RepoCard
+      key={repo.path}
+      repo={repo}
+      large={large}
+      categoryName={categories.find((c) => c.id === repo.categoryId)?.name}
+      behind={behind.get(repo.path) ?? 0}
+      now={now}
+      selected={selectedPaths.has(repo.path)}
+      selecting={selecting}
+      onOpen={() => onSelectRecent(repo.path)}
+      onToggleSelect={() => toggleSelect(repo.path)}
+      onMenu={(e) => openRepoMenu(e, repo)}
+    />
+  );
+
+  const section = (g: Group) => {
+    const account = g.category?.accountId && ghAccounts.find((a) => a.id === g.category!.accountId);
+    const limit = columns * COLLAPSED_ROWS;
+    const canCollapse = !scoped && !narrowed && g.repos.length > limit;
+    const open = !canCollapse || expanded.has(g.id);
+    // Repositories with changes are never hidden behind "Show all".
+    const shown = open ? g.repos : g.repos.filter((r, i) => i < limit || r.hasLocalChanges);
+    const toggle = () => setExpanded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(g.id)) next.add(g.id);
+      return next;
+    });
     return (
-      <RepoCard
-        key={repo.path}
-        repo={repo}
-        categories={categories}
-        selected={selectedPaths.has(repo.path)}
-        selectionActive={selectionActive}
-        hasDirty={displayDirtyPaths.has(repo.path)}
-        hasBehind={displayBehindPaths.has(repo.path)}
-        onOpen={() => onSelectRecent(repo.path)}
-        onPin={() => onPinToggle(repo.path)}
-        onRemove={() => onRemove(repo.path)}
-        onAssignCategory={(catId) => {
-          onAssignCategory(repo.path, catId);
-          setAssignDropdownFor(null);
-        }}
-        onToggleSelect={() => toggleSelect(repo.path)}
-        assignOpen={assignDropdownFor === repo.path}
-        onOpenAssign={(e) => {
-          e.stopPropagation();
-          setAssignDropdownFor((prev) => (prev === repo.path ? null : repo.path));
-        }}
-      />
+      <section key={g.id ?? "none"} className="home-section">
+        <div className="home-section-header">
+          <h2>{g.name}</h2>
+          <span className="home-count">{g.repos.length}</span>
+          {account && <span className="home-account" title={`Signs in to GitHub as ${account.username}`}><Key size={12} />{account.label || account.username}</span>}
+          {g.category && (
+            <div className="home-section-actions">
+              <button className="icon-btn" title="Edit category" onClick={() => setEditingCategory(g.category!)}><Pencil size={14} /></button>
+              <button className="icon-btn danger" title="Delete category" onClick={() => void removeCategory(g.category!)}><Trash2 size={14} /></button>
+            </div>
+          )}
+        </div>
+        {g.repos.length > 0
+          ? <div className="home-grid">{shown.map((r) => card(r))}</div>
+          : <p className="home-hint">Nothing here yet. Right-click a repository and choose Move to category.</p>}
+        {canCollapse && (open || shown.length < g.repos.length) && (
+          <button className="home-link" onClick={toggle}>{open ? "Show less" : `Show all ${g.repos.length}`}</button>
+        )}
+      </section>
     );
-  }
+  };
+
+  const navItem = (id: string | null | undefined, name: string, repos: RecentRepo[], color?: string, category?: RepoCategory) => {
+    const changed = repos.filter((r) => r.hasLocalChanges).length;
+    const active = id === undefined ? !scoped : scoped?.id === id;
+    return (
+      <button
+        key={String(id)}
+        className={`home-nav-item${active ? " active" : ""}`}
+        aria-current={active || undefined}
+        onClick={() => { setScope(id); bodyRef.current?.scrollTo({ top: 0 }); }}
+        onContextMenu={category && ((e) => openCategoryMenu(e, category))}
+      >
+        <span className="category-swatch" style={color ? { background: color } : undefined} />
+        <span className="home-nav-name" title={name}>{name}</span>
+        {changed > 0 && <span className="home-nav-dirty" title={`${changed} with uncommitted changes`} />}
+        <span className="home-nav-count">{repos.length}</span>
+      </button>
+    );
+  };
 
   return (
-    <div className="launchpad">
-      {/* Backdrop to close assign dropdown - rendered before everything else */}
-      {assignDropdownFor && (
-        <div
-          className="launchpad-backdrop"
-          onMouseDown={() => setAssignDropdownFor(null)}
-        />
-      )}
+    <div className="home">
+      <div className="home-layout">
+        <nav className="home-nav" aria-label="Categories">
+          {navItem(undefined, "All repos", recentRepos)}
+          {categories.length > 0 && allGroups.map((g) => navItem(g.id, g.name, g.repos, g.color, g.category))}
+          <button className="home-nav-item home-nav-new" onClick={() => setShowCategoryForm(true)}>
+            <Plus size={14} />
+            <span className="home-nav-name">New category</span>
+          </button>
+        </nav>
 
-      <div className="launchpad-header">
-        <div className="launchpad-logo">
-          <GitBranch size={28} />
-        </div>
-        <div>
-          <h1 className="launchpad-title">Git UI</h1>
-          <p className="launchpad-subtitle">Your Git launchpad</p>
-        </div>
-        <div className="launchpad-header-actions">
-          {selectionActive ? (
-            <>
-              <span className="bulk-count">{selectedPaths.size} selected</span>
-              <div className="bulk-action-dropdown" ref={bulkMenuRef}>
-                <button
-                  className="btn-secondary"
-                  onClick={() => setBulkMenuOpen((v) => !v)}
-                >
-                  <MoveRight size={13} />
-                  Move to category
-                </button>
-                {bulkMenuOpen && (
-                  <div className="bulk-menu">
-                    <button className="assign-option" onMouseDown={() => { bulkMove(null); setBulkMenuOpen(false); }}>
-                      <span className="category-dot-sm" style={{ background: "var(--text-muted)" }} />
-                      Uncategorized
-                    </button>
-                    {categories.map((cat) => (
-                      <button
-                        key={cat.id}
-                        className="assign-option"
-                        onMouseDown={() => { bulkMove(cat.id); setBulkMenuOpen(false); }}
-                      >
-                        <span className="category-dot-sm" style={{ background: cat.color }} />
-                        {cat.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <button className="icon-btn" title="Clear selection" onClick={clearSelection}>
-                <X size={14} />
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                className="icon-btn"
-                title="Refresh change indicators"
-                disabled={scanningStatus || recentRepos.length === 0}
-                onClick={() => void refreshRepoStatus()}
-              >
-                <RefreshCw size={14} className={scanningStatus ? "spin" : undefined} />
-              </button>
-              <button className="btn-secondary" onClick={() => setShowCategoryForm(true)}>
-                <Plus size={13} />
-                New Category
-              </button>
-              <button className="btn-secondary" onClick={() => setShowCloneDialog(true)}>
-                <Download size={13} />
-                Clone Repo
-              </button>
-              <button className="btn-secondary" onClick={onOpenMultiple}>
-                <FolderPlus size={14} />
-                Add Repos
-              </button>
-              <button className="btn-primary" onClick={onOpenRepo}>
-                <FolderOpen size={15} />
-                Open Repository
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Search bar */}
-      <div className="launchpad-search">
-        <div className="launchpad-search-input-wrap">
-          <Search size={13} className="launchpad-search-icon" />
-          <input
-            ref={searchInputRef}
-            className="launchpad-search-input"
-            type="text"
-            placeholder="Search repositories…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button className="launchpad-search-clear" onClick={() => setSearch("")}>
-              <X size={12} />
+        <main className="home-main">
+          <div className="home-toolbar">
+            <div className="home-search">
+              <Search size={15} />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="Find a repository"
+                aria-label="Find a repository"
+                spellCheck={false}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && query && firstMatch) onSelectRecent(firstMatch.path);
+                  if (e.key === "Escape") setSearch("");
+                }}
+              />
+              {search && <button className="icon-btn" title="Clear search" onClick={() => setSearch("")}><X size={14} /></button>}
+            </div>
+            {selecting ? (
+              <>
+                <span className="home-selected">{selectedPaths.size} selected</span>
+                <button className="home-btn" onClick={(e) => openMenu(e, categoryItems(undefined, moveSelection))}><FolderInput size={15} />Move to category</button>
+                <button className="home-btn" onClick={clearSelection}><X size={15} />Clear</button>
+              </>
+            ) : (
+              <>
+                <button className="home-btn" onClick={() => setShowCloneDialog(true)}><Download size={15} />Clone</button>
+                <button className="home-btn" onClick={onOpenMultiple}><FolderPlus size={15} />Add folders</button>
+                <button className="home-btn primary" onClick={onOpenRepo}>Open repository</button>
+              </>
+            )}
+            <button className="home-btn quiet" title="Check all repositories for changes" aria-label="Check all repositories for changes" disabled={scanning || recentRepos.length === 0} onClick={rescan}>
+              <RefreshCw size={15} className={scanning ? "spin" : undefined} />
             </button>
-          )}
-        </div>
-        <select
-          className="launchpad-filter-select"
-          value={filterMode}
-          onChange={(e) => setFilterMode(e.target.value as "all" | "dirty" | "clean")}
-        >
-          <option value="all">All repos</option>
-          <option value="dirty">With changes</option>
-          <option value="clean">Without changes</option>
-        </select>
-      </div>
-
-      <div className="launchpad-body">
-        {recentRepos.length === 0 && categories.length === 0 ? (
-          <div className="launchpad-empty">
-            <GitBranch size={48} />
-            <h2>No repositories yet</h2>
-            <p>Open a repository to get started</p>
-            <button className="btn-primary" onClick={onOpenRepo}>
-              <FolderOpen size={15} />
-              Open Repository
+            <button className={`home-btn quiet${filter !== "all" ? " on" : ""}`} title="Filter" aria-label="Filter" onClick={openFilterMenu}>
+              <SlidersHorizontal size={15} />
             </button>
           </div>
-        ) : (
-          <>
-            {/* Pinned - shown only when no categories are defined */}
-            {categories.length === 0 && pinned.length > 0 && (
-              <section className="launchpad-section">
-                <div className="launchpad-section-title">
-                  <Star size={13} fill="currentColor" />
-                  Pinned
-                </div>
-                <div className="launchpad-grid">
-                  {pinned.map(renderCard)}
-                </div>
-              </section>
-            )}
 
-            {/* Category sections */}
-            {categories.map((cat) => {
-              const repos = categoryRepos.get(cat.id) ?? [];
-              return (
-                <section key={cat.id} className="launchpad-section">
-                  <div className="launchpad-section-title launchpad-category-title">
-                    <span className="category-dot" style={{ background: cat.color }} />
-                    <span className="category-title-text">{cat.name}</span>
-                    {cat.accountId && (() => {
-                      const acc = ghAccounts.find((a) => a.id === cat.accountId);
-                      return acc ? (
-                        <span className="category-auth-badge" title={`Auth: ${acc.username}`}>
-                          <Key size={10} />
-                          {acc.label || acc.username}
-                        </span>
-                      ) : null;
-                    })()}
-                    <span className="section-count">{repos.length}</span>
-                    <div className="category-title-actions">
-                      <button
-                        className="icon-btn"
-                        title="Edit category"
-                        onClick={() => setEditingCategory(cat)}
-                      >
-                        <Edit2 size={12} />
-                      </button>
-                      <button
-                        className="icon-btn danger"
-                        title="Delete category"
-                        onClick={() => {
-                          if (confirm(`Delete category "${cat.name}"? Repositories will become uncategorized.`)) {
-                            onDeleteCategory(cat.id);
-                          }
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-                  {repos.length > 0 ? (
-                    <div className="launchpad-grid">
-                      {repos.map(renderCard)}
-                    </div>
-                  ) : (
-                    <div className="category-empty-hint">
-                      No repositories - use the <Tag size={11} className="inline-icon" /> button on a repo card to assign it here.
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-
-            {/* Recent (no categories) / Uncategorized (with categories) */}
-            {categories.length === 0 ? (
-              <section className="launchpad-section">
-                <div className="launchpad-section-title">
-                  <Clock size={13} />
-                  {pinned.length > 0 ? "Recent" : "All Repositories"}
-                </div>
-                <div className="launchpad-grid">
-                  {(pinned.length > 0 ? recentUnpinned : filteredRepos).map(renderCard)}
-                </div>
-              </section>
+          <div className="home-body" ref={bodyRef} style={{ "--columns": columns, "--gap": `${GRID_GAP}px` } as React.CSSProperties}>
+            {recentRepos.length === 0 && categories.length === 0 ? (
+              <div className="home-empty">
+                <GitBranch size={40} />
+                <h2>No repositories yet</h2>
+                <p>Open a repository, add several folders at once or clone one from GitHub.</p>
+              </div>
             ) : (
-              uncategorized.length > 0 && (
-                <section className="launchpad-section">
-                  <div className="launchpad-section-title">
-                    <GitBranch size={13} />
-                    Uncategorized
-                    <span className="section-count">{uncategorized.length}</span>
+              <>
+                {recent.length > 0 && (
+                  <section className="home-section">
+                    <div className="home-section-header"><h2>Pick up where you left off</h2></div>
+                    <div className="home-grid" style={{ "--columns": recent.length } as React.CSSProperties}>{recent.map((r) => card(r, true))}</div>
+                  </section>
+                )}
+                {groups.map(section)}
+                {narrowed && groups.length === 0 && (
+                  <div className="home-empty">
+                    <Search size={32} />
+                    <h2>{query ? `Nothing found for "${query}"` : filter === "dirty" ? "No uncommitted changes" : "Every repository has changes"}</h2>
+                    <button className="home-btn" onClick={() => { setSearch(""); setFilter("all"); setScope(undefined); }}>Show all repositories</button>
                   </div>
-                  <div className="launchpad-grid">
-                    {uncategorized.map(renderCard)}
-                  </div>
-                </section>
-              )
+                )}
+              </>
             )}
-          </>
-        )}
+          </div>
+        </main>
       </div>
+
+      <StatusBar area={bodyRef}>
+        {recentRepos.length} repositor{recentRepos.length === 1 ? "y" : "ies"}{dirtyCount > 0 && `, ${dirtyCount} with uncommitted changes`}
+      </StatusBar>
 
       {(showCategoryForm || editingCategory) && (
         <CategoryForm

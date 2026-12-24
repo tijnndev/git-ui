@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { X, GitCommit } from "lucide-react";
 import type { CommitInfo } from "../types";
 import * as api from "../api";
+import ModalOverlay from "./ModalOverlay";
 
 interface Props {
   repoPath: string;
@@ -23,7 +24,7 @@ export default function FileHistory({ repoPath, filePath, onClose, onSelectCommi
   }, [repoPath, filePath]);
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <ModalOverlay onClick={onClose}>
       <div className="modal file-history-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <GitCommit size={14} />
@@ -53,6 +54,6 @@ export default function FileHistory({ repoPath, filePath, onClose, onSelectCommi
           ))}
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

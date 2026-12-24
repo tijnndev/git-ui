@@ -1,229 +1,226 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  CommitInfo, BranchInfo, FileStatus, FileDiff,
-  RemoteInfo, StashInfo, TagInfo, RepoSummary, BranchAheadBehind
+  Auth, BlameLine, BranchAheadBehind, BranchInfo, CommitInfo, Comparison, ConflictFile, DiffHunk, FileDiff,
+  FileStatus, RebaseCommit, RebaseStep, ReflogEntry, RemoteInfo, RepoState, RepoSummary, StashInfo, TagInfo,
 } from "./types";
+import type { PullStrategy } from "./settings";
 
-export async function getRepoSummary(repoPath: string): Promise<RepoSummary> {
-  return invoke("get_repo_summary", { repoPath });
-}
+// ── Reading ───────────────────────────────────────────────────────────────────
 
-export async function gitPush(
-  repoPath: string,
-  remote?: string,
-  branch?: string,
-): Promise<string> {
-  return invoke("git_push", { repoPath, remote, branch });
-}
+export const getRepoSummary = (repoPath: string) =>
+  invoke<RepoSummary>("get_repo_summary", { repoPath });
 
-export async function getRemoteUrl(repoPath: string, remote: string): Promise<string> {
-  return invoke("get_remote_url", { repoPath, remote });
-}
+export const getRepoState = (repoPath: string) =>
+  invoke<RepoState>("get_repo_state", { repoPath });
 
-export async function getCommits(repoPath: string, branch?: string, limit?: number): Promise<CommitInfo[]> {
-  return invoke("get_commits", { repoPath, branch, limit });
-}
+export const getAllCommits = (repoPath: string, limit: number, includeRemotes: boolean) =>
+  invoke<CommitInfo[]>("get_all_commits", { repoPath, limit, includeRemotes });
 
-export async function getAllCommits(repoPath: string, limit?: number): Promise<CommitInfo[]> {
-  return invoke("get_all_commits", { repoPath, limit });
-}
+/** Searches the full history, not just the loaded part. */
+export const searchCommits = (repoPath: string, query: string, includeRemotes: boolean) =>
+  invoke<CommitInfo[]>("search_commits", { repoPath, query, includeRemotes });
 
-export async function getBranches(repoPath: string): Promise<BranchInfo[]> {
-  return invoke("get_branches", { repoPath });
-}
+/** Full message (subject and body). `rev` can be a hash or e.g. "HEAD". */
+export const getCommitMessage = (repoPath: string, rev: string) =>
+  invoke<string>("get_commit_message", { repoPath, rev });
 
-export async function getStatus(repoPath: string): Promise<FileStatus[]> {
-  return invoke("get_status", { repoPath });
-}
+export const getBranches = (repoPath: string) => invoke<BranchInfo[]>("get_branches", { repoPath });
+export const getStatus = (repoPath: string) => invoke<FileStatus[]>("get_status", { repoPath });
+/** Whether there are uncommitted changes, and how many fetched commits can be pulled. */
+export const getRepoIndicators = (repoPath: string) =>
+  invoke<{ dirty: boolean; behind: number }>("get_repo_indicators", { repoPath });
 
-export async function isRepoDirty(repoPath: string): Promise<boolean> {
-  return invoke("is_repo_dirty", { repoPath });
-}
+export const getDiff = (repoPath: string, opts: { commitOid?: string; staged?: boolean; filePath?: string }) =>
+  invoke<FileDiff[]>("get_diff", { repoPath, ...opts });
 
-export async function getDiff(repoPath: string, commitOid?: string, staged?: boolean): Promise<FileDiff[]> {
-  return invoke("get_diff", { repoPath, commitOid, staged });
-}
+export const getCommitFiles = (repoPath: string, commitOid: string) =>
+  invoke<FileStatus[]>("get_commit_files", { repoPath, commitOid });
 
-export async function stageFile(repoPath: string, filePath: string): Promise<void> {
-  return invoke("stage_file", { repoPath, filePath });
-}
+export const getFileHistory = (repoPath: string, filePath: string, limit?: number) =>
+  invoke<CommitInfo[]>("get_file_history", { repoPath, filePath, limit });
 
-export async function unstageFile(repoPath: string, filePath: string): Promise<void> {
-  return invoke("unstage_file", { repoPath, filePath });
-}
+export const getBlame = (repoPath: string, filePath: string, rev?: string) =>
+  invoke<BlameLine[]>("get_blame", { repoPath, filePath, rev });
 
-export async function stageAll(repoPath: string): Promise<void> {
-  return invoke("stage_all", { repoPath });
-}
+export const getReflog = (repoPath: string, limit?: number) =>
+  invoke<ReflogEntry[]>("get_reflog", { repoPath, limit });
 
-export async function commitChanges(repoPath: string, message: string): Promise<string> {
-  return invoke("commit", { repoPath, message });
-}
+export const compareRefs = (repoPath: string, base: string, head: string) =>
+  invoke<Comparison>("compare_refs", { repoPath, base, head });
 
-export async function createBranch(repoPath: string, name: string, fromOid?: string): Promise<void> {
-  return invoke("create_branch", { repoPath, name, fromOid });
-}
+export const getRangeDiff = (repoPath: string, base: string, head: string, filePath: string) =>
+  invoke<FileDiff[]>("get_range_diff", { repoPath, base, head, filePath });
 
-export async function checkoutBranch(repoPath: string, branchName: string): Promise<void> {
-  return invoke("checkout_branch", { repoPath, branchName });
-}
+// ── Staging and committing ────────────────────────────────────────────────────
 
-export async function deleteBranch(repoPath: string, branchName: string): Promise<void> {
-  return invoke("delete_branch", { repoPath, branchName });
-}
+export const stageFiles = (repoPath: string, paths: string[]) => invoke<void>("stage_files", { repoPath, paths });
+export const unstageFiles = (repoPath: string, paths: string[]) => invoke<void>("unstage_files", { repoPath, paths });
+export const stageAll = (repoPath: string) => invoke<void>("stage_all", { repoPath });
+export const discardFiles = (repoPath: string, paths: string[]) => invoke<void>("discard_files", { repoPath, paths });
 
-export async function getRemotes(repoPath: string): Promise<RemoteInfo[]> {
-  return invoke("get_remotes", { repoPath });
-}
+export type LineAction = "stage" | "unstage" | "discard";
 
-export async function fetchRemote(repoPath: string, remoteName: string): Promise<void> {
-  return invoke("fetch", { repoPath, remoteName });
-}
+/** Apply only the given line indexes of a hunk. */
+export const applyLines = (
+  repoPath: string, diff: FileDiff, hunk: DiffHunk, selected: number[], action: LineAction,
+) =>
+  invoke<void>("apply_lines", {
+    repoPath, filePath: diff.path, status: diff.status, hunk, selected, onlyHunk: diff.hunks.length === 1, action,
+  });
 
-export async function getTags(repoPath: string): Promise<TagInfo[]> {
-  return invoke("get_tags", { repoPath });
-}
+export const commitChanges = (repoPath: string, message: string, opts: { amend?: boolean; noVerify?: boolean } = {}) =>
+  invoke<string>("commit", { repoPath, message, amend: !!opts.amend, noVerify: !!opts.noVerify });
 
-export async function getStashes(repoPath: string): Promise<StashInfo[]> {
-  return invoke("get_stashes", { repoPath });
-}
+/** Soft-resets the last commit and returns its message. */
+export const undoCommit = (repoPath: string) => invoke<string>("undo_commit", { repoPath });
 
-export async function stashSave(repoPath: string, message: string): Promise<void> {
-  return invoke("stash_save", { repoPath, message });
-}
+export const setIdentity = (repoPath: string, name: string, email: string, global: boolean) =>
+  invoke<void>("set_identity", { repoPath, name, email, global });
 
-export async function stashPop(repoPath: string): Promise<void> {
-  return invoke("stash_pop", { repoPath });
-}
+// ── Unfinished operations and conflicts ───────────────────────────────────────
 
-export async function getCommitFiles(repoPath: string, commitOid: string): Promise<FileStatus[]> {
-  return invoke("get_commit_files", { repoPath, commitOid });
-}
+export const operationAction = (repoPath: string, action: "continue" | "skip" | "abort") =>
+  invoke<string>("operation_action", { repoPath, action });
 
-export async function initRepo(repoPath: string): Promise<void> {
-  return invoke("init_repo", { repoPath });
-}
+export const getConflict = (repoPath: string, filePath: string) =>
+  invoke<ConflictFile>("get_conflict", { repoPath, filePath });
 
-export async function cloneRepo(url: string, dest: string): Promise<void> {
-  return invoke("clone_repo", { url, dest });
-}
+export const resolveWithSide = (repoPath: string, paths: string[], side: "ours" | "theirs") =>
+  invoke<void>("resolve_with_side", { repoPath, paths, side });
 
-export async function gitPull(repoPath: string, remote?: string): Promise<string> {
-  return invoke("git_pull", { repoPath, remote });
-}
+export const saveResolution = (repoPath: string, filePath: string, expected: string, content: string) =>
+  invoke<void>("save_resolution", { repoPath, filePath, expected, content });
 
-export async function discardFile(repoPath: string, filePath: string): Promise<void> {
-  return invoke("discard_file", { repoPath, filePath });
-}
+// ── Branches ──────────────────────────────────────────────────────────────────
 
-export async function mergeBranch(repoPath: string, branchName: string): Promise<string> {
-  return invoke("merge_branch", { repoPath, branchName });
-}
+export const createBranch = (repoPath: string, name: string, fromOid?: string) =>
+  invoke<void>("create_branch", { repoPath, name, fromOid });
 
-export async function renameBranch(repoPath: string, oldName: string, newName: string): Promise<void> {
-  return invoke("rename_branch", { repoPath, oldName, newName });
-}
+export const checkoutBranch = (repoPath: string, branchName: string) =>
+  invoke<void>("checkout_branch", { repoPath, branchName });
 
-export async function amendCommit(repoPath: string, message: string): Promise<string> {
-  return invoke("amend_commit", { repoPath, message });
-}
+export const checkoutRemoteBranch = (repoPath: string, remoteBranch: string) =>
+  invoke<void>("checkout_remote_branch", { repoPath, remoteBranch });
 
-export async function stashDrop(repoPath: string, index: number): Promise<void> {
-  return invoke("stash_drop", { repoPath, index });
-}
+/** Commits that would be lost if this branch were deleted. */
+export const branchUniqueCommits = (repoPath: string, branchName: string) =>
+  invoke<number>("branch_unique_commits", { repoPath, branchName });
 
-export async function cherryPick(repoPath: string, commitOid: string): Promise<void> {
-  return invoke("cherry_pick", { repoPath, commitOid });
-}
+export const deleteBranch = (repoPath: string, branchName: string, force: boolean) =>
+  invoke<void>("delete_branch", { repoPath, branchName, force });
 
-export async function revertCommit(repoPath: string, commitOid: string): Promise<void> {
-  return invoke("revert_commit", { repoPath, commitOid });
-}
+export const renameBranch = (repoPath: string, oldName: string, newName: string) =>
+  invoke<void>("rename_branch", { repoPath, oldName, newName });
 
-export async function resetToCommit(repoPath: string, commitOid: string, mode: "soft" | "mixed" | "hard"): Promise<void> {
-  return invoke("reset_to_commit", { repoPath, commitOid, mode });
-}
+export const setUpstream = (repoPath: string, branchName: string, upstream: string | null) =>
+  invoke<void>("set_upstream", { repoPath, branchName, upstream });
 
-export async function checkoutCommit(repoPath: string, commitOid: string): Promise<void> {
-  return invoke("checkout_commit", { repoPath, commitOid });
-}
+export const mergeBranch = (repoPath: string, branchName: string) =>
+  invoke<string>("merge_branch", { repoPath, branchName });
 
-export async function createTag(repoPath: string, name: string, commitOid: string, message?: string): Promise<void> {
-  return invoke("create_tag", { repoPath, name, commitOid, message: message ?? null });
-}
+export const squashMerge = (repoPath: string, branchName: string) =>
+  invoke<string>("squash_merge", { repoPath, branchName });
 
-export async function deleteTag(repoPath: string, name: string): Promise<void> {
-  return invoke("delete_tag", { repoPath, name });
-}
+export const rebaseBranch = (repoPath: string, ontoBranch: string) =>
+  invoke<void>("rebase_branch", { repoPath, ontoBranch });
 
-export async function getFileHistory(repoPath: string, filePath: string, limit?: number): Promise<CommitInfo[]> {
-  return invoke("get_file_history", { repoPath, filePath, limit });
-}
+export const getBranchesAheadBehind = (repoPath: string) =>
+  invoke<BranchAheadBehind[]>("get_branches_ahead_behind", { repoPath });
 
-export async function addRemote(repoPath: string, name: string, url: string): Promise<void> {
-  return invoke("add_remote", { repoPath, name, url });
-}
+// ── History ───────────────────────────────────────────────────────────────────
 
-export async function removeRemote(repoPath: string, name: string): Promise<void> {
-  return invoke("remove_remote", { repoPath, name });
-}
+export const cherryPick = (repoPath: string, commitOid: string) => invoke<void>("cherry_pick", { repoPath, commitOid });
+export const revertCommit = (repoPath: string, commitOid: string) => invoke<void>("revert_commit", { repoPath, commitOid });
 
-export async function fetchAll(repoPath: string): Promise<void> {
-  return invoke("fetch_all", { repoPath });
-}
+export type ResetMode = "soft" | "mixed" | "hard" | "keep";
+export const resetToCommit = (repoPath: string, commitOid: string, mode: ResetMode) =>
+  invoke<void>("reset_to_commit", { repoPath, commitOid, mode });
 
-export async function openInExplorer(path: string): Promise<void> {
-  return invoke("open_in_explorer", { path });
-}
+export const checkoutCommit = (repoPath: string, commitOid: string) =>
+  invoke<void>("checkout_commit", { repoPath, commitOid });
 
-export async function rebaseBranch(repoPath: string, ontoBranch: string): Promise<void> {
-  return invoke("rebase_branch", { repoPath, ontoBranch });
-}
+export const getRebaseCommits = (repoPath: string, fromOid: string) =>
+  invoke<RebaseCommit[]>("get_rebase_commits", { repoPath, fromOid });
 
-export async function checkoutRemoteBranch(repoPath: string, remoteBranch: string): Promise<void> {
-  return invoke("checkout_remote_branch", { repoPath, remoteBranch });
-}
+export const interactiveRebase = (repoPath: string, fromOid: string, steps: RebaseStep[]) =>
+  invoke<string>("interactive_rebase", { repoPath, fromOid, steps });
 
-export async function stashApply(repoPath: string, index: number): Promise<void> {
-  return invoke("stash_apply", { repoPath, index });
-}
+// ── Tags and stashes ──────────────────────────────────────────────────────────
 
-export async function pushUpstream(repoPath: string, remote: string, branch: string, username?: string, token?: string): Promise<string> {
-  return invoke("push_upstream", { repoPath, remote, branch, username, token });
-}
+export const getTags = (repoPath: string) => invoke<TagInfo[]>("get_tags", { repoPath });
 
-export async function forcePush(repoPath: string, remote: string, branch: string, username?: string, token?: string): Promise<string> {
-  return invoke("force_push", { repoPath, remote, branch, username, token });
-}
+export const createTag = (repoPath: string, name: string, commitOid: string, message?: string) =>
+  invoke<void>("create_tag", { repoPath, name, commitOid, message: message ?? null });
 
-export async function openTerminal(path: string): Promise<void> {
-  return invoke("open_terminal", { path });
-}
+export const deleteTag = (repoPath: string, name: string) => invoke<void>("delete_tag", { repoPath, name });
 
-export async function discardAll(repoPath: string): Promise<void> {
-  return invoke("discard_all", { repoPath });
-}
+export const getStashes = (repoPath: string) => invoke<StashInfo[]>("get_stashes", { repoPath });
 
-export async function pushTag(repoPath: string, tagName: string, remote = "origin"): Promise<void> {
-  return invoke("push_tag", { repoPath, tagName, remote });
-}
+export const stashSave = (
+  repoPath: string, message: string,
+  opts: { includeUntracked?: boolean; stagedOnly?: boolean; paths?: string[] } = {},
+) =>
+  invoke<void>("stash_save", {
+    repoPath, message, includeUntracked: !!opts.includeUntracked, stagedOnly: !!opts.stagedOnly, paths: opts.paths ?? [],
+  });
 
-export async function pushAllTags(repoPath: string, remote = "origin"): Promise<void> {
-  return invoke("push_all_tags", { repoPath, remote });
-}
+export const stashPop = (repoPath: string, index: number) => invoke<void>("stash_pop", { repoPath, index });
+export const stashApply = (repoPath: string, index: number) => invoke<void>("stash_apply", { repoPath, index });
+export const stashDrop = (repoPath: string, index: number) => invoke<void>("stash_drop", { repoPath, index });
 
-export async function deleteRemoteBranch(repoPath: string, remote: string, branch: string): Promise<void> {
-  return invoke("delete_remote_branch", { repoPath, remote, branch });
-}
+// ── Remotes ───────────────────────────────────────────────────────────────────
+// `auth` comes from resolveAuth() in github-accounts.ts.
 
-export async function squashMerge(repoPath: string, branchName: string): Promise<string> {
-  return invoke("squash_merge", { repoPath, branchName });
-}
+export const getRemotes = (repoPath: string) => invoke<RemoteInfo[]>("get_remotes", { repoPath });
+export const getRemoteUrl = (repoPath: string, remote: string) => invoke<string>("get_remote_url", { repoPath, remote });
+export const addRemote = (repoPath: string, name: string, url: string) => invoke<void>("add_remote", { repoPath, name, url });
+export const removeRemote = (repoPath: string, name: string) => invoke<void>("remove_remote", { repoPath, name });
 
-export async function getBranchesAheadBehind(repoPath: string): Promise<BranchAheadBehind[]> {
-  return invoke("get_branches_ahead_behind", { repoPath });
-}
+/** Remove a token that an older version stored inside the remote URL. */
+export const stripRemoteSecret = (repoPath: string, remote: string) =>
+  invoke<void>("strip_remote_secret", { repoPath, remote });
 
-export async function getHeadBehind(repoPath: string): Promise<number> {
-  return invoke("get_head_behind", { repoPath });
-}
+export const fetchRemote = (repoPath: string, remoteName: string, prune: boolean, auth?: Auth) =>
+  invoke<void>("fetch", { repoPath, remoteName, prune, auth });
+
+export const gitPull = (repoPath: string, strategy: PullStrategy, prune: boolean, auth?: Auth) =>
+  invoke<string>("git_pull", { repoPath, strategy, prune, auth });
+
+/** Push the current branch. */
+export const gitPush = (repoPath: string, auth?: Auth) => invoke<string>("git_push", { repoPath, auth });
+
+export const pushBranch = (repoPath: string, remote: string, branch: string, force: boolean, auth?: Auth) =>
+  invoke<string>("push_branch", { repoPath, remote, branch, force, auth });
+
+/** Push one tag, or all of them when `tagName` is null. */
+export const pushTags = (repoPath: string, tagName: string | null, remote: string, auth?: Auth) =>
+  invoke<void>("push_tags", { repoPath, tagName, remote, auth });
+
+export const deleteRemoteBranch = (repoPath: string, remote: string, branch: string, auth?: Auth) =>
+  invoke<void>("delete_remote_branch", { repoPath, remote, branch, auth });
+
+export const initRepo = (repoPath: string) => invoke<void>("init_repo", { repoPath });
+
+export const cloneRepo = (url: string, dest: string, auth?: Auth) => invoke<void>("clone_repo", { url, dest, auth });
+
+// ── Files and external programs ───────────────────────────────────────────────
+
+/** Returns the patterns that were not in .gitignore yet. */
+export const addToGitignore = (repoPath: string, patterns: string[]) =>
+  invoke<string[]>("add_to_gitignore", { repoPath, patterns });
+
+/** Tracked files that match the patterns; .gitignore alone has no effect on those. */
+export const trackedMatching = (repoPath: string, patterns: string[]) =>
+  invoke<string[]>("tracked_matching", { repoPath, patterns });
+
+export const untrackFiles = (repoPath: string, paths: string[]) => invoke<void>("untrack_files", { repoPath, paths });
+
+export const savePatch = (repoPath: string, paths: string[], staged: boolean, dest: string) =>
+  invoke<void>("save_patch", { repoPath, paths, staged, dest });
+
+export const openFile = (repoPath: string, filePath: string) => invoke<void>("open_file", { repoPath, filePath });
+export const openInEditor = (repoPath: string, filePath: string, editor: string) =>
+  invoke<void>("open_in_editor", { repoPath, filePath, editor });
+export const revealFile = (repoPath: string, filePath: string) => invoke<void>("reveal_file", { repoPath, filePath });
+export const openInExplorer = (path: string) => invoke<void>("open_in_explorer", { path });
+export const openTerminal = (path: string) => invoke<void>("open_terminal", { path });

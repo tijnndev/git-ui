@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect } from "react";
-import { X, RotateCcw, Palette, GitBranch, Type, Code, Github, Trash2, Plus, Sparkles } from "lucide-react";
-import type { AppSettings } from "../settings";
+import { X, RotateCcw, Palette, GitBranch, Type, Code, Github, Trash2, Plus, Sparkles, GitPullRequest } from "lucide-react";
+import type { AppSettings, PullStrategy } from "../settings";
 import { DEFAULT_SETTINGS } from "../settings";
 import type { GitHubAccount } from "../github-accounts";
 import { loadAccounts, saveAccounts } from "../github-accounts";
 import { nanoid } from "../nanoid";
+import ModalOverlay from "./ModalOverlay";
+import { useDialogs } from "../dialogs";
 
 interface Props {
   settings: AppSettings;
@@ -12,10 +14,11 @@ interface Props {
   onClose: () => void;
 }
 
-type Section = "graph" | "theme" | "editor" | "css" | "accounts" | "ai";
+type Section = "graph" | "git" | "theme" | "editor" | "css" | "accounts" | "ai";
 
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
   { id: "graph",    label: "Graph",         icon: <GitBranch size={14} /> },
+  { id: "git",      label: "Git",           icon: <GitPullRequest size={14} /> },
   { id: "theme",    label: "Theme",         icon: <Palette   size={14} /> },
   { id: "editor",   label: "Editor / Diff", icon: <Type      size={14} /> },
   { id: "css",      label: "Custom CSS",    icon: <Code      size={14} /> },
@@ -76,6 +79,7 @@ function ToggleRow({
 const EMPTY_NEW: Omit<GitHubAccount, "id"> = { label: "", username: "", token: "" };
 
 export default function SettingsPage({ settings, onSave, onClose }: Props) {
+  const { confirm } = useDialogs();
   const [draft, setDraft] = useState<AppSettings>({ ...settings });
   const [activeSection, setActiveSection] = useState<Section>("graph");
   const [accounts, setAccounts] = useState<GitHubAccount[]>([]);
@@ -101,22 +105,21 @@ export default function SettingsPage({ settings, onSave, onClose }: Props) {
     setDraft((prev) => ({ ...prev, [key]: value }));
   }, []);
 
-  const handleReset = () => {
-    if (window.confirm("Reset all settings to defaults?")) {
-      setDraft({ ...DEFAULT_SETTINGS });
-    }
+  const handleReset = async () => {
+    const ok = await confirm({ title: "Reset settings", message: "Reset all settings to defaults? Nothing changes until you save.", confirmLabel: "Reset" });
+    if (ok) setDraft({ ...DEFAULT_SETTINGS });
   };
 
   const handleSave = () => onSave(draft);
 
   return (
-    <div className="settings-overlay">
+    <ModalOverlay className="settings-overlay">
       <div className="settings-modal">
         {/* Header */}
         <div className="settings-header">
           <span className="settings-title">Settings</span>
           <div style={{ display: "flex", gap: 6 }}>
-            <button className="settings-reset-btn" onClick={handleReset} title="Reset to defaults">
+            <button className="settings-reset-btn" onClick={() => void handleReset()} title="Reset to defaults">
               <RotateCcw size={13} />
               Reset defaults
             </button>
@@ -156,6 +159,9 @@ export default function SettingsPage({ settings, onSave, onClose }: Props) {
                 <NumberRow label="Max commits to load" value={draft.graphMaxCommits}
                   min={50} max={5000} step={50} onChange={(v) => set("graphMaxCommits", v)} />
 
+                <ToggleRow label="Show commits of remote branches" value={draft.graphShowRemotes}
+                  onChange={(v) => set("graphShowRemotes", v)} />
+
                 <div className="settings-divider" />
                 <h4 className="settings-sub-title">Visible columns</h4>
                 <ToggleRow label="Author column" value={draft.showAuthorCol}
@@ -164,6 +170,38 @@ export default function SettingsPage({ settings, onSave, onClose }: Props) {
                   onChange={(v) => set("showDateCol", v)} />
                 <ToggleRow label="Hash column" value={draft.showHashCol}
                   onChange={(v) => set("showHashCol", v)} />
+              </div>
+            )}
+
+            {/* ── Git ───────────────────────────────────────── */}
+            {activeSection === "git" && (
+              <div className="settings-section">
+                <h3 className="settings-section-title">Git</h3>
+
+                <div className="settings-row">
+                  <label className="settings-label">When pulling</label>
+                  <select className="settings-text-input" value={draft.pullStrategy}
+                    onChange={(e) => set("pullStrategy", e.target.value as PullStrategy)}>
+                    <option value="config">Follow my git config</option>
+                    <option value="merge">Merge</option>
+                    <option value="rebase">Rebase my commits</option>
+                    <option value="ff-only">Fast-forward only</option>
+                  </select>
+                </div>
+                <ToggleRow label="Remove remote branches that were deleted on the server (prune)"
+                  value={draft.fetchPrune} onChange={(v) => set("fetchPrune", v)} />
+                <ToggleRow label="Include new files when stashing"
+                  value={draft.stashIncludeUntracked} onChange={(v) => set("stashIncludeUntracked", v)} />
+
+                <div className="settings-divider" />
+                <div className="settings-row">
+                  <label className="settings-label">External editor command</label>
+                  <input type="text" className="settings-text-input" value={draft.externalEditor}
+                    onChange={(e) => set("externalEditor", e.target.value)} spellCheck={false} placeholder="code" />
+                </div>
+                <p className="settings-hint">
+                  Used by "Open in editor", for example code, cursor or a full path to a program.
+                </p>
               </div>
             )}
 
@@ -421,6 +459,6 @@ export default function SettingsPage({ settings, onSave, onClose }: Props) {
           <button className="btn-primary" onClick={handleSave}>Apply & Save</button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

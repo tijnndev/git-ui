@@ -1,9 +1,14 @@
 import { useMemo, useRef, useEffect, useCallback, useState, useDeferredValue } from "react";
-import { GitMerge, RotateCcw, ArrowDown, History, Tag, GitBranch } from "lucide-react";
+import { GitMerge, RotateCcw, ArrowDown, History, Tag, GitBranch, Copy, ExternalLink, GitCompare, ListOrdered, Undo2 } from "lucide-react";
+import { open as openUrl } from "@tauri-apps/plugin-shell";
 import type { CommitInfo, BranchInfo, TagInfo } from "../types";
 import type { AppSettings } from "../settings";
 import * as api from "../api";
 import { useToast } from "../toast";
+import { useDialogs } from "../dialogs";
+import { useGitAction } from "../useGitAction";
+import { gitHubWebUrl } from "../github-accounts";
+import { useContextMenu } from "./ContextMenu";
 
 interface Props {
   commits: CommitInfo[];
@@ -14,6 +19,11 @@ interface Props {
   settings: AppSettings;
   repoPath: string;
   onRefresh: () => void;
+  headOid: string | null;
+  /** Load older commits; undefined when everything is loaded. */
+  onLoadMore?: () => void;
+  onInteractiveRebase: (fromOid: string) => void;
+  onCompare: (base: string, head: string) => void;
 }
 
 interface LaneCommit {
@@ -132,109 +142,117 @@ function computeGraph(commits: CommitInfo[]): { nodes: LaneCommit[]; edges: Grap
   return { nodes, edges };
 }
 
-export default function CommitGraph({ commits, branches, tags, selectedCommit, onSelectCommit, settings, repoPath, onRefresh }: Props) {
+export default function CommitGraph({ commits, branches, tags, selectedCommit, onSelectCommit, settings, repoPath, onRefresh, headOid, onLoadMore, onInteractiveRebase, onCompare }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const toast = useToast();
 
+  const { confirm, prompt } = useDialogs();
+  const openMenu = useContextMenu();
+  const run = useGitAction(repoPath, onRefresh);
+
+  /** Results of a search through the full history; null while filtering loaded commits. */
+  const [fullResults, setFullResults] = useState<CommitInfo[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => setFullResults(null), [search, repoPath]);
+
+  const searchAll = async () => {
+    const query = search.trim();
+    if (!query || searching) return;
+    setSearching(true);
+    try {
+      const found = await api.searchCommits(repoPath, query, settings.graphShowRemotes);
+      if (searchRef.current.trim() === query) setFullResults(found);
+    } catch (e) { toast.error(String(e)); }
+    finally { setSearching(false); }
+  };
+  const searchRef = useRef(search);
+  searchRef.current = search;
+
   // ── Commit context menu ───────────────────────────────────
-  const [commitCtxMenu, setCommitCtxMenu] = useState<{ commit: CommitInfo; x: number; y: number } | null>(null);
-  const [ctxResetOpen, setCtxResetOpen] = useState(false);
-  const [ctxTagForm, setCtxTagForm] = useState(false);
-  const [ctxTagName, setCtxTagName] = useState("");
-  const [ctxTagMsg, setCtxTagMsg] = useState("");
-  const [ctxBranchForm, setCtxBranchForm] = useState(false);
-  const [ctxBranchName, setCtxBranchName] = useState("");
+  const openCommitMenu = (e: React.MouseEvent, commit: CommitInfo) => {
+    const { oid, short_oid: short } = commit;
+    const isHead = oid === headOid;
+    const icon = 13;
 
-  const closeCtxMenu = useCallback(() => {
-    setCommitCtxMenu(null);
-    setCtxResetOpen(false);
-    setCtxTagForm(false);
-    setCtxTagName("");
-    setCtxTagMsg("");
-    setCtxBranchForm(false);
-    setCtxBranchName("");
-  }, []);
-
-  useEffect(() => {
-    if (!commitCtxMenu) return;
-    const close = () => closeCtxMenu();
-    const closeOnEsc = (e: KeyboardEvent) => { if (e.key === "Escape") closeCtxMenu(); };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", closeOnEsc);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", closeOnEsc);
+    const checkout = async () => {
+      if (await confirm({
+        title: "Checkout commit", confirmLabel: "Checkout",
+        message: `Checkout ${short}? HEAD will be detached: new commits belong to no branch until you create one.`,
+      })) await run(() => api.checkoutCommit(repoPath, oid), `Checked out ${short} (detached HEAD)`);
     };
-  }, [commitCtxMenu, closeCtxMenu]);
+    const reset = async (mode: "soft" | "mixed" | "hard") => {
+      if (mode === "hard" && !await confirm({
+        title: "Hard reset", danger: true, confirmLabel: "Reset",
+        message: `Reset to ${short}? All uncommitted changes will be lost.`,
+      })) return;
+      await run(() => api.resetToCommit(repoPath, oid, mode), `Reset (${mode}) to ${short}`);
+    };
+    const createBranch = async () => {
+      const v = await prompt({
+        title: `New branch at ${short}`, confirmLabel: "Create branch",
+        fields: [
+          { key: "name", label: "Branch name", required: true },
+          { key: "checkout", label: "After creating", options: [{ value: "yes", label: "Switch to the new branch" }, { value: "", label: "Stay on the current branch" }] },
+        ],
+      });
+      if (v) await run(async () => {
+        await api.createBranch(repoPath, v.name, oid);
+        if (v.checkout) await api.checkoutBranch(repoPath, v.name);
+      }, `Branch "${v.name}" created`);
+    };
+    const createTag = async () => {
+      const v = await prompt({
+        title: `New tag at ${short}`, confirmLabel: "Create tag",
+        fields: [
+          { key: "name", label: "Tag name", placeholder: "v1.0.0", required: true },
+          { key: "message", label: "Message (optional, makes it an annotated tag)" },
+        ],
+      });
+      if (v) await run(() => api.createTag(repoPath, v.name, oid, v.message || undefined), `Tag "${v.name}" created`);
+    };
+    const undo = async () => {
+      if (await confirm({
+        title: "Undo last commit", confirmLabel: "Undo commit",
+        message: "Take back this commit? Its changes stay staged. If it was already pushed, you will need a force-push afterwards.",
+      })) await run(() => api.undoCommit(repoPath), "Commit undone, changes are staged");
+    };
+    const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast.success("Copied"), (err) => toast.error(String(err)));
+    const viewOnGitHub = async () => {
+      const url = gitHubWebUrl(await api.getRemoteUrl(repoPath, "origin").catch(() => ""));
+      if (!url) { toast.info("The remote \"origin\" is not on GitHub."); return; }
+      await openUrl(`${url}/commit/${oid}`).catch((err) => toast.error(String(err)));
+    };
 
-  const handleCtxCherryPick = useCallback(async () => {
-    if (!commitCtxMenu) return;
-    closeCtxMenu();
-    try {
-      await api.cherryPick(repoPath, commitCtxMenu.commit.oid);
-      toast.success(`Cherry-picked ${commitCtxMenu.commit.short_oid}`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  }, [commitCtxMenu, closeCtxMenu, repoPath, onRefresh, toast]);
-
-  const handleCtxRevert = useCallback(async () => {
-    if (!commitCtxMenu) return;
-    closeCtxMenu();
-    try {
-      await api.revertCommit(repoPath, commitCtxMenu.commit.oid);
-      toast.success(`Reverted ${commitCtxMenu.commit.short_oid}`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  }, [commitCtxMenu, closeCtxMenu, repoPath, onRefresh, toast]);
-
-  const handleCtxCheckout = useCallback(async () => {
-    if (!commitCtxMenu) return;
-    if (!confirm(`Checkout commit ${commitCtxMenu.commit.short_oid}? HEAD will be detached.`)) return;
-    closeCtxMenu();
-    try {
-      await api.checkoutCommit(repoPath, commitCtxMenu.commit.oid);
-      toast.success(`Checked out ${commitCtxMenu.commit.short_oid} (detached HEAD)`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  }, [commitCtxMenu, closeCtxMenu, repoPath, onRefresh, toast]);
-
-  const handleCtxReset = useCallback(async (mode: "soft" | "mixed" | "hard") => {
-    if (!commitCtxMenu) return;
-    if (mode === "hard" && !confirm(`Hard reset to ${commitCtxMenu.commit.short_oid}? All uncommitted changes will be lost.`)) return;
-    closeCtxMenu();
-    const label = { soft: "Soft", mixed: "Mixed", hard: "Hard" }[mode];
-    try {
-      await api.resetToCommit(repoPath, commitCtxMenu.commit.oid, mode);
-      toast.success(`${label} reset to ${commitCtxMenu.commit.short_oid}`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  }, [commitCtxMenu, closeCtxMenu, repoPath, onRefresh, toast]);
-
-  const handleCtxCreateTag = useCallback(async () => {
-    if (!commitCtxMenu || !ctxTagName.trim()) return;
-    const name = ctxTagName.trim();
-    const msg = ctxTagMsg.trim() || undefined;
-    closeCtxMenu();
-    try {
-      await api.createTag(repoPath, name, commitCtxMenu.commit.oid, msg);
-      toast.success(`Tag "${name}" created`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  }, [commitCtxMenu, ctxTagName, ctxTagMsg, closeCtxMenu, repoPath, onRefresh, toast]);
-
-  const handleCtxCreateBranch = useCallback(async () => {
-    if (!commitCtxMenu || !ctxBranchName.trim()) return;
-    const name = ctxBranchName.trim();
-    closeCtxMenu();
-    try {
-      await api.createBranch(repoPath, name, commitCtxMenu.commit.oid);
-      toast.success(`Branch "${name}" created`);
-      onRefresh();
-    } catch (e) { toast.error(String(e), 0); }
-  }, [commitCtxMenu, ctxBranchName, closeCtxMenu, repoPath, onRefresh, toast]);
+    openMenu(e, [
+      isHead && { label: "Undo this commit…", icon: <Undo2 size={icon} />, onClick: () => void undo() },
+      { label: "Checkout…", icon: <ArrowDown size={icon} />, onClick: () => void checkout() },
+      { label: "New branch here…", icon: <GitBranch size={icon} />, onClick: () => void createBranch() },
+      { label: "New tag here…", icon: <Tag size={icon} />, onClick: () => void createTag() },
+      "separator",
+      !isHead && { label: "Cherry-pick onto current branch", icon: <GitMerge size={icon} />, onClick: () => void run(() => api.cherryPick(repoPath, oid), `Cherry-picked ${short}`) },
+      { label: "Revert", icon: <RotateCcw size={icon} />, onClick: () => void run(() => api.revertCommit(repoPath, oid), `Reverted ${short}`) },
+      { label: "Interactive rebase from here…", icon: <ListOrdered size={icon} />, onClick: () => onInteractiveRebase(oid) },
+      {
+        label: "Reset current branch to here", icon: <History size={icon} />, submenu: [
+          { label: "Soft", hint: "keep changes staged", onClick: () => void reset("soft") },
+          { label: "Mixed", hint: "keep changes unstaged", onClick: () => void reset("mixed") },
+          { label: "Hard…", hint: "discard all changes", danger: true, onClick: () => void reset("hard") },
+        ],
+      },
+      "separator",
+      !isHead && { label: "Compare with current branch", icon: <GitCompare size={icon} />, onClick: () => onCompare(oid, "HEAD") },
+      { label: "View on GitHub", icon: <ExternalLink size={icon} />, onClick: () => void viewOnGitHub() },
+      {
+        label: "Copy", icon: <Copy size={icon} />, submenu: [
+          { label: "Hash", hint: short, onClick: () => void copy(oid) },
+          { label: "Message", onClick: () => void api.getCommitMessage(repoPath, oid).then(copy, (err) => toast.error(String(err))) },
+        ],
+      },
+    ], `${short} · ${commit.message}`);
+  };
 
   // Deferred so computeGraph runs in an interruptible background render.
   // flushSync (triggered by clicking a new repo) will abandon this render
@@ -247,6 +265,7 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
   const LANE_W = settings.graphLaneWidth;
 
   const filteredCommits = useMemo(() => {
+    if (fullResults) return fullResults;
     if (!search.trim()) return deferredCommits;
     const q = search.toLowerCase();
     return deferredCommits.filter(
@@ -255,13 +274,14 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
         c.author_name.toLowerCase().includes(q) ||
         c.short_oid.toLowerCase().includes(q),
     );
-  }, [deferredCommits, search]);
+  }, [deferredCommits, search, fullResults]);
 
   const graphData = useMemo(() => computeGraph(filteredCommits), [filteredCommits]);
 
   const branchMap = useMemo(() => {
     const m = new Map<string, BranchInfo[]>();
     deferredBranches.forEach((b) => {
+      if (b.is_remote && b.name.endsWith("/HEAD")) return; // alias of the default branch
       const existing = m.get(b.tip_oid) ?? [];
       existing.push(b);
       m.set(b.tip_oid, existing);
@@ -301,7 +321,7 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
     ctx.clearRect(0, 0, width, viewH);
     ctx.textBaseline = "middle";
 
-    const maxLanesVal = Math.max(...graphData.nodes.map(n => n.lane + 1), 1);
+    const maxLanesVal = graphData.nodes.reduce((max, n) => Math.max(max, n.lane + 1), 1);
     const graphAreaW = LEFT_PADDING + maxLanesVal * LANE_W;
 
     // Helper: rounded rect path
@@ -529,21 +549,17 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
     }
   }, [graphData, onSelectCommit, ROW_H]);
 
-  const handleCanvasContextMenu = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleCanvasContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const y = e.clientY - rect.top;
+    const y = e.clientY - canvas.getBoundingClientRect().top;
     const scrollTop = scrollRef.current?.scrollTop ?? 0;
-    const row = Math.floor((y + scrollTop) / ROW_H);
-    if (row >= 0 && row < graphData.nodes.length) {
-      setCommitCtxMenu({ commit: graphData.nodes[row].commit, x: e.clientX, y: e.clientY });
-    }
-  }, [graphData, ROW_H]);
+    const node = graphData.nodes[Math.floor((y + scrollTop) / ROW_H)];
+    if (node) openCommitMenu(e, node.commit);
+  };
 
   return (
-    <>
     <div className="commit-graph-container" ref={containerRef}>
       <div className="commit-graph-search">
         <input
@@ -551,11 +567,22 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
           placeholder="Search commits…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") void searchAll(); if (e.key === "Escape") setSearch(""); }}
         />
         {search && (
           <span className="graph-search-count">
-            {filteredCommits.length} / {commits.length}
+            {fullResults ? `${fullResults.length} in full history` : `${filteredCommits.length} / ${commits.length}`}
           </span>
+        )}
+        {search.trim() && !fullResults && onLoadMore && (
+          <button className="graph-search-btn" onClick={() => void searchAll()} disabled={searching} title="Enter">
+            {searching ? "Searching…" : "Search full history"}
+          </button>
+        )}
+        {!search && onLoadMore && (
+          <button className="graph-search-btn" onClick={onLoadMore} title={`${commits.length} commits loaded`}>
+            Load older commits
+          </button>
         )}
       </div>
       <div className="commit-graph-header">
@@ -588,72 +615,5 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
         )}
       </div>
     </div>
-
-    {commitCtxMenu && (
-      <div
-        className="branch-context-menu"
-        style={{ top: commitCtxMenu.y, left: commitCtxMenu.x }}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="commit-ctx-header">{commitCtxMenu.commit.short_oid} - {commitCtxMenu.commit.message.split("\n")[0].slice(0, 48)}</div>
-        <div className="branch-context-menu-separator" />
-        <button onClick={() => void handleCtxCherryPick()}>
-          <GitMerge size={12} /> Cherry-pick
-        </button>
-        <button onClick={() => void handleCtxRevert()}>
-          <RotateCcw size={12} /> Revert
-        </button>
-        <button onClick={() => void handleCtxCheckout()}>
-          <ArrowDown size={12} /> Checkout
-        </button>
-        <button onClick={() => { setCtxResetOpen((v) => !v); setCtxTagForm(false); setCtxBranchForm(false); }}>
-          <History size={12} /> Reset…
-        </button>
-        {ctxResetOpen && (
-          <div className="commit-ctx-submenu">
-            <button onClick={() => void handleCtxReset("soft")}>Soft - keep changes staged</button>
-            <button onClick={() => void handleCtxReset("mixed")}>Mixed - keep changes unstaged</button>
-            <button className="danger" onClick={() => void handleCtxReset("hard")}>Hard - discard all changes</button>
-          </div>
-        )}
-        <button onClick={() => { setCtxTagForm((v) => !v); setCtxResetOpen(false); setCtxBranchForm(false); }}>
-          <Tag size={12} /> Tag
-        </button>
-        {ctxTagForm && (
-          <div className="commit-ctx-form" onMouseDown={(e) => e.stopPropagation()}>
-            <input
-              autoFocus
-              placeholder="Tag name (e.g. v1.0.0)"
-              value={ctxTagName}
-              onChange={(e) => setCtxTagName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") void handleCtxCreateTag(); if (e.key === "Escape") setCtxTagForm(false); }}
-            />
-            <input
-              placeholder="Message (optional)"
-              value={ctxTagMsg}
-              onChange={(e) => setCtxTagMsg(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") void handleCtxCreateTag(); if (e.key === "Escape") setCtxTagForm(false); }}
-            />
-            <button className="ctx-form-submit" onClick={() => void handleCtxCreateTag()} disabled={!ctxTagName.trim()}>Create tag</button>
-          </div>
-        )}
-        <button onClick={() => { setCtxBranchForm((v) => !v); setCtxResetOpen(false); setCtxTagForm(false); }}>
-          <GitBranch size={12} /> Branch
-        </button>
-        {ctxBranchForm && (
-          <div className="commit-ctx-form" onMouseDown={(e) => e.stopPropagation()}>
-            <input
-              autoFocus
-              placeholder="New branch name"
-              value={ctxBranchName}
-              onChange={(e) => setCtxBranchName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") void handleCtxCreateBranch(); if (e.key === "Escape") setCtxBranchForm(false); }}
-            />
-            <button className="ctx-form-submit" onClick={() => void handleCtxCreateBranch()} disabled={!ctxBranchName.trim()}>Create branch</button>
-          </div>
-        )}
-      </div>
-    )}
-    </>
   );
 }
