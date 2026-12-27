@@ -10,7 +10,7 @@ import { useToast } from "../toast";
 import { resolveAuth } from "../github-accounts";
 import { useDialogs } from "../dialogs";
 import { useGitAction } from "../useGitAction";
-import { useContextMenu } from "./ContextMenu";
+import { useContextMenu, type MenuEntry } from "./ContextMenu";
 import type { AppSettings } from "../settings";
 import { describePullTooltip } from "../pullTooltip";
 
@@ -58,7 +58,6 @@ export default function Sidebar({
   const [checkoutPending, setCheckoutPending] = useState<string | null>(null);
   const toast = useToast();
   const { confirm, prompt } = useDialogs();
-  const openMenu = useContextMenu();
   const run = useGitAction(repoPath, onRefresh);
   const auth = (remote = "origin") => resolveAuth(repoPath, categoryAccountId, remote);
 
@@ -225,7 +224,11 @@ export default function Sidebar({
 
   const copyText = (text: string) => void navigator.clipboard.writeText(text).then(() => toast.success("Copied"), (e) => toast.error(String(e)));
 
-  const openBranchMenu = (e: React.MouseEvent, b: BranchInfo) => openMenu(e, [
+  const openBranchMenu = useContextMenu((name: string) => {
+    const b = localBranches.find((x) => x.name === name);
+    return b ? { title: b.name, items: branchMenuItems(b) } : null;
+  });
+  const branchMenuItems = (b: BranchInfo): MenuEntry[] => [
     !b.is_head && { label: "Checkout", icon: <Check size={13} />, onClick: () => void handleBranchSelect(b.name) },
     { label: "Push", icon: <Upload size={13} />, onClick: () => void pushBranch(b.name) },
     { label: "Force-push…", icon: <Upload size={13} />, danger: true, onClick: () => void pushBranch(b.name, true) },
@@ -241,7 +244,7 @@ export default function Sidebar({
     { label: "Rename", icon: <Edit2 size={13} />, onClick: () => startRename(b.name) },
     { label: "Copy name", icon: <Copy size={13} />, onClick: () => copyText(b.name) },
     !b.is_head && { label: "Delete…", icon: <Trash2 size={13} />, danger: true, onClick: () => void deleteBranch(b.name) },
-  ], b.name);
+  ];
 
   // ── Remotes ─────────────────────────────────────────────────────────────────
 
@@ -283,7 +286,11 @@ export default function Sidebar({
     setDeletingRemoteBranch(null);
   };
 
-  const openRemoteBranchMenu = (e: React.MouseEvent, b: BranchInfo) => openMenu(e, [
+  const openRemoteBranchMenu = useContextMenu((name: string) => {
+    const b = remoteBranches.find((x) => x.name === name);
+    return b ? { title: b.name, items: remoteBranchMenuItems(b) } : null;
+  });
+  const remoteBranchMenuItems = (b: BranchInfo): MenuEntry[] => [
     { label: "Checkout as local branch", icon: <ArrowDownToLine size={13} />, onClick: () => void handleBranchSelect(b.name) },
     { label: "Merge into current", icon: <GitMerge size={13} />, onClick: () => void run(() => api.mergeBranch(repoPath, b.name), `Merged ${b.name}`) },
     { label: "Rebase current onto this…", icon: <Shuffle size={13} />, onClick: () => void rebaseOnto(b.name) },
@@ -291,7 +298,7 @@ export default function Sidebar({
     "separator",
     { label: "Copy name", icon: <Copy size={13} />, onClick: () => copyText(b.name) },
     { label: "Delete on remote…", icon: <Trash2 size={13} />, danger: true, onClick: () => void deleteRemoteBranch(b.name) },
-  ], b.name);
+  ];
 
   // ── Tags ────────────────────────────────────────────────────────────────────
 
@@ -318,13 +325,17 @@ export default function Sidebar({
     }
   };
 
-  const openTagMenu = (e: React.MouseEvent, t: TagInfo) => openMenu(e, [
+  const openTagMenu = useContextMenu((name: string) => {
+    const t = tags.find((x) => x.name === name);
+    return t ? { title: t.name, items: tagMenuItems(t) } : null;
+  });
+  const tagMenuItems = (t: TagInfo): MenuEntry[] => [
     { label: "Push to origin", icon: <Upload size={13} />, onClick: () => void pushTag(t.name) },
     { label: "Compare with current", icon: <GitCompare size={13} />, onClick: () => onCompare(t.oid, "HEAD") },
     { label: "Copy name", icon: <Copy size={13} />, onClick: () => copyText(t.name) },
     "separator",
     { label: "Delete…", icon: <Trash2 size={13} />, danger: true, onClick: () => void deleteTag(t.name) },
-  ], t.name);
+  ];
 
   // ── Stashes ─────────────────────────────────────────────────────────────────
 
@@ -336,12 +347,17 @@ export default function Sidebar({
     }
   };
 
-  const openStashMenu = (e: React.MouseEvent, s: StashInfo) => openMenu(e, [
+  const openStashMenu = useContextMenu((oid: string) => {
+    // By oid: the index shifts when another stash is added or removed.
+    const s = stashes.find((x) => x.oid === oid);
+    return s ? { title: s.message, items: stashMenuItems(s) } : null;
+  });
+  const stashMenuItems = (s: StashInfo): MenuEntry[] => [
     { label: "Apply", hint: "keep stash", icon: <Download size={13} />, onClick: () => stashApply(s.index) },
     { label: "Pop", hint: "remove stash", icon: <Check size={13} />, onClick: () => stashPop(s.index) },
     "separator",
     { label: "Drop…", icon: <Trash2 size={13} />, danger: true, onClick: () => void stashDrop(s) },
-  ], s.message);
+  ];
 
   return (
     <div className="sidebar">
@@ -501,7 +517,7 @@ export default function Sidebar({
           <div
             key={b.name}
             className={`branch-item ${b.is_head ? "active" : ""}${checkoutPending === b.name ? " branch-item-checkout-pending" : ""}`}
-            onContextMenu={(e) => openBranchMenu(e, b)}
+            onContextMenu={(e) => openBranchMenu(e, b.name)}
             onDoubleClick={() => void handleBranchSelect(b.name)}
           >
             {renamingBranch === b.name ? (
@@ -626,7 +642,7 @@ export default function Sidebar({
         {remoteOpen && remotesForBranchPicker.length > 0 && (
           <div style={{ borderTop: "1px solid var(--border)", marginTop: 4, paddingTop: 4 }}>
             {remotesForBranchPicker.map((b) => (
-              <div key={b.name} className="branch-item remote" style={{ paddingLeft: 20 }} onContextMenu={(e) => openRemoteBranchMenu(e, b)}>
+              <div key={b.name} className="branch-item remote" style={{ paddingLeft: 20 }} onContextMenu={(e) => openRemoteBranchMenu(e, b.name)}>
                 <GitBranch size={10} style={{ opacity: 0.5, flexShrink: 0 }} />
                 <span className="branch-name" style={{ flex: 1 }}>{b.name}</span>
                 <button
@@ -690,7 +706,7 @@ export default function Sidebar({
           </div>
         )}
         {tagsOpen && tags.map((t) => (
-          <div key={t.name} className="branch-item" onContextMenu={(e) => openTagMenu(e, t)}>
+          <div key={t.name} className="branch-item" onContextMenu={(e) => openTagMenu(e, t.name)}>
             <Tag size={10} style={{ opacity: 0.6, flexShrink: 0 }} />
             <span className="branch-name" style={{ flex: 1 }}>{t.name}</span>
             <button
@@ -723,7 +739,7 @@ export default function Sidebar({
           <span className="badge">{stashes.length}</span>
         </div>
         {stashOpen && stashes.map((s) => (
-          <div key={s.index} className="branch-item" onContextMenu={(e) => openStashMenu(e, s)}>
+          <div key={s.index} className="branch-item" onContextMenu={(e) => openStashMenu(e, s.oid)}>
             <span className="branch-name" style={{ flex: 1 }}>{s.message}</span>
             <button
               className="icon-btn"

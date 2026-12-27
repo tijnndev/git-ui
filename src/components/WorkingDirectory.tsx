@@ -53,7 +53,6 @@ export default function WorkingDirectory({
   const anchor = useRef<string | null>(null);
   const toast = useToast();
   const { confirm, prompt } = useDialogs();
-  const openMenu = useContextMenu();
   const run = useGitAction(repoPath, onRefresh);
 
   const staged = useMemo(() => status.filter((f) => f.staged), [status]);
@@ -347,13 +346,20 @@ export default function WorkingDirectory({
 
   // ── Context menus ───────────────────────────────────────────────────────────
 
-  const openFileMenu = (e: React.MouseEvent, f: FileStatus, list: FileStatus[]) => {
-    const inSelection = selection.has(fileKey(f));
-    if (!inSelection) {
-      setSelection(new Set([fileKey(f)]));
-      anchor.current = fileKey(f);
+  const handleRowMenu = (e: React.MouseEvent, f: FileStatus) => {
+    const key = fileKey(f);
+    if (!selection.has(key)) {
+      setSelection(new Set([key]));
+      anchor.current = key;
     }
-    const files = inSelection ? list.filter((x) => selection.has(fileKey(x))) : [f];
+    openFileMenu(e, key);
+  };
+
+  const openFileMenu = useContextMenu((key: string) => {
+    const f = status.find((x) => fileKey(x) === key);
+    if (!f) return null;
+    const list = f.status === "conflicted" ? conflicted : f.staged ? staged : unstaged;
+    const files = selection.has(key) ? list.filter((x) => selection.has(fileKey(x))) : [f];
     const paths = files.map((x) => x.path);
     const one = files.length === 1 ? f : null;
     const n = one ? "" : ` ${files.length} files`;
@@ -388,7 +394,7 @@ export default function WorkingDirectory({
       ];
     }
 
-    openMenu(e, [
+    return { title: one ? one.path : `${files.length} files selected`, items: [
       ...main,
       "separator",
       f.status !== "conflicted" && !paths.includes(".gitignore") && {
@@ -418,33 +424,33 @@ export default function WorkingDirectory({
           { label: "Full path", onClick: () => void copy(paths.map((p) => toFullPath(repoPath, p)).join("\n")) },
         ],
       },
-    ], one ? one.path : `${files.length} files selected`);
-  };
+    ] };
+  });
 
-  const openStagedMenu = (e: React.MouseEvent) => openMenu(e, [
+  const openStagedMenu = useContextMenu(() => ({ items: [
     { label: "Unstage all", icon: <Minus size={13} />, disabled: !staged.length, onClick: () => void unstage(staged) },
     { label: "Stash staged changes only…", icon: <Package size={13} />, disabled: !staged.length, onClick: () => void promptStash("Stash staged changes", { stagedOnly: true }) },
     { label: "Save staged changes as patch…", icon: <FileDown size={13} />, disabled: !staged.length, onClick: () => void exportPatch(staged, true) },
-  ]);
+  ] }));
 
-  const openUnstagedMenu = (e: React.MouseEvent) => {
+  const openUnstagedMenu = useContextMenu(() => {
     const tracked = unstaged.filter((f) => f.status !== "untracked");
-    openMenu(e, [
+    return { items: [
       { label: "Stage all", icon: <Plus size={13} />, disabled: !unstaged.length, onClick: () => void stage(unstaged) },
       { label: "Stash all changes…", icon: <Package size={13} />, disabled: !status.length, onClick: () => void promptStash("Stash all changes") },
       { label: "Save changes as patch…", icon: <FileDown size={13} />, disabled: !tracked.length, onClick: () => void exportPatch(tracked, false) },
       "separator",
       { label: "Discard all tracked changes…", icon: <RotateCcw size={13} />, danger: true, disabled: !tracked.length, onClick: () => void discardAll() },
-    ]);
-  };
+    ] };
+  });
 
-  const openCommitMenu = (e: React.MouseEvent) => openMenu(e, [
+  const openCommitMenu = useContextMenu(() => ({ items: [
     { label: amend ? "Amend" : "Commit", icon: <Check size={13} />, hint: "Ctrl+Enter", disabled: !canCommit, onClick: () => void handleCommit() },
     !amend && { label: "Commit and push", icon: <Upload size={13} />, disabled: !canCommit, onClick: () => void handleCommit({ push: true }) },
     { label: `${amend ? "Amend" : "Commit"} without hooks`, icon: <ShieldOff size={13} />, hint: "--no-verify", disabled: !canCommit, onClick: () => void handleCommit({ noVerify: true }) },
     "separator",
     { label: "Undo last commit…", icon: <Undo2 size={13} />, disabled: !!repoState && repoState.operation !== "none", onClick: () => void handleUndoCommit() },
-  ]);
+  ] }));
 
   const fileRow = (f: FileStatus, list: FileStatus[], actions: React.ReactNode) => {
     const key = fileKey(f);
@@ -455,7 +461,7 @@ export default function WorkingDirectory({
         key={key}
         className={`file-item${isOpen ? " selected" : ""}${selection.size > 1 && selection.has(key) ? " multi-selected" : ""}`}
         onClick={(e) => handleRowClick(e, f, list)}
-        onContextMenu={(e) => openFileMenu(e, f, list)}
+        onContextMenu={(e) => handleRowMenu(e, f)}
         title={f.path}
       >
         <span className={`status-badge status-${shown}`}>{f.status === "conflicted" ? "!" : shown[0].toUpperCase()}</span>

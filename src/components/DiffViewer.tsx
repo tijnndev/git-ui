@@ -19,7 +19,6 @@ const changedLines = (hunk: DiffHunk) =>
 export default function DiffViewer({ diff, editable }: Props) {
   // Lines can only be combined within one hunk.
   const [selection, setSelection] = useState<{ hunk: number; lines: Set<number>; last: number } | null>(null);
-  const openMenu = useContextMenu();
 
   useEffect(() => setSelection(null), [diff]);
 
@@ -45,14 +44,16 @@ export default function DiffViewer({ diff, editable }: Props) {
   const mainLabel = editable?.staged ? "Unstage" : "Stage";
   const MainIcon = editable?.staged ? Minus : Plus;
 
-  const lineMenu = (e: React.MouseEvent, hunk: DiffHunk, hi: number, li: number) => {
-    if (!canEdit || window.getSelection()?.toString()) return;
+  const openLineMenu = useContextMenu((hunk: DiffHunk, li: number) => {
+    // After a change to the file, the line numbers point to other lines.
+    const hi = diff.hunks.indexOf(hunk);
+    if (!canEdit || hi < 0) return null;
     const line = hunk.lines[li];
     const isSelected = selection?.hunk === hi && selection.lines.has(li);
     const lines = isSelected ? [...selection.lines] : line.origin === " " ? [] : [li];
     const n = lines.length;
     const what = n === 1 ? "line" : `${n} lines`;
-    openMenu(e, [
+    return { items: [
       canSelectLines && n > 0 && {
         label: `${mainLabel} ${what}`, icon: <MainIcon size={13} />,
         onClick: () => editable.onApply(hunk, lines, mainAction),
@@ -69,8 +70,8 @@ export default function DiffViewer({ diff, editable }: Props) {
       },
       "separator",
       { label: "Copy line", icon: <Copy size={13} />, onClick: () => void navigator.clipboard.writeText(line.content) },
-    ]);
-  };
+    ] };
+  });
 
   return (
     <div className="diff-viewer">
@@ -112,7 +113,8 @@ export default function DiffViewer({ diff, editable }: Props) {
                   <div
                     key={li}
                     className={`diff-line ${cls}${selected ? " diff-selected" : ""}`}
-                    onContextMenu={canEdit ? (e) => lineMenu(e, hunk, hi, li) : undefined}
+                    // With text selected, the webview's own menu offers copy.
+                    onContextMenu={canEdit ? (e) => { if (!window.getSelection()?.toString()) openLineMenu(e, hunk, li); } : undefined}
                   >
                     <span
                       className={`diff-gutter${selectable ? " selectable" : ""}`}

@@ -18,48 +18,77 @@ export interface MenuAction {
 
 export type MenuEntry = MenuAction | "separator" | false | "" | null | undefined;
 
-type OpenMenu = (e: React.MouseEvent, items: MenuEntry[], title?: string) => void;
+export interface MenuContent {
+  items: MenuEntry[];
+  title?: string;
+}
+
+/** An entry with a key that survives updates; a null action is a separator. */
+interface Row {
+  key: string;
+  action: MenuAction | null;
+}
+
+/** Point (root) or parent row (submenu) to open from. */
+interface Anchor {
+  left: number;
+  right: number;
+  top: number;
+}
+
+interface Submenu {
+  parentKey: string;
+  anchor: Anchor;
+}
 
 interface Level {
-  items: (MenuAction | "separator")[];
-  /** Point (root) or parent row (submenu) to open from. */
-  anchor: { left: number; right: number; top: number };
-  parentIndex: number;
+  rows: Row[];
+  anchor: Anchor;
+  parentKey?: string;
+}
+
+interface MenuController {
+  open: (anchor: Anchor, content: MenuContent) => number;
+  /** Replace the content of an open menu; null closes it. */
+  update: (id: number, content: MenuContent | null) => void;
+  isOpen: (id: number) => boolean;
 }
 
 const EXIT_MS = 110;
 const SUBMENU_DELAY_MS = 130;
 
-const ContextMenuContext = createContext<OpenMenu | null>(null);
+const ContextMenuContext = createContext<MenuController | null>(null);
 
-export function useContextMenu(): OpenMenu {
-  const open = useContext(ContextMenuContext);
-  if (!open) throw new Error("useContextMenu must be used inside <ContextMenuProvider>");
-  return open;
-}
+/** Returns a function that opens a menu. An open menu stays live: `build` runs again after
+ *  every render of the calling component, so labels, disabled states and actions never go
+ *  stale. Pass what identifies the target as arguments, look up its current state inside
+ *  `build`, and return null when it is gone: that closes the menu. */
+export function useContextMenu<A extends unknown[]>(build: (...args: A) => MenuContent | null) {
+  const controller = useContext(ContextMenuContext);
+  if (!controller) throw new Error("useContextMenu must be used inside <ContextMenuProvider>");
 
-/** Drop empty entries and separators that would be first, last or doubled. */
-function clean(entries: MenuEntry[]): (MenuAction | "separator")[] {
-  const out: (MenuAction | "separator")[] = [];
-  for (const e of entries) {
-    if (!e || (e === "separator" && (out.length === 0 || out[out.length - 1] === "separator"))) continue;
-    out.push(e);
-  }
-  if (out[out.length - 1] === "separator") out.pop();
-  return out;
-}
+  const buildRef = useRef(build);
+  const opened = useRef<{ id: number; args: A } | null>(null);
 
-// ── Provider ───────────────────────────────────────────────────────────────────
+  useLayoutEffect(() => {
+    buildRef.current = build;
+    if (!opened.current) return;
+    const { id, args } = opened.current;
+    if (!controller.isOpen(id)) { opened.current = null; return; }
+    const content = build(...args);
+    controller.update(id, content && toRows(content.items).length > 0 ? content : null);
+  });
 
-export function ContextMenuProvider({ children }: { children: React.ReactNode }) {
-  const [menu, setMenu] = useState<{ id: number; level: Level; title?: string } | null>(null);
-  const nextId = useRef(0);
+  // The actions belong to this component, so the menu goes away with it.
+  useEffect(() => () => {
+    if (opened.current) controller.update(opened.current.id, null);
+  }, [controller]);
 
-  const open = useCallback<OpenMenu>((e, items, title) => {
+  return useCallback((e: React.MouseEvent, ...args: A) => {
     e.preventDefault();
     e.stopPropagation();
-    const cleaned = clean(items);
-    if (cleaned.length === 0) return;
+    const content = buildRef.current(...args);
+    if (!content || toRows(content.items).length === 0) return;
     let { clientX: x, clientY: y } = e;
     if (e.type !== "contextmenu" || (x === 0 && y === 0)) {
       // Opened from a button or the keyboard: hang below the element.
@@ -67,8 +96,43 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
       x = r.left;
       y = r.bottom + 4;
     }
-    setMenu({ id: nextId.current++, title, level: { items: cleaned, anchor: { left: x, right: x, top: y }, parentIndex: -1 } });
-  }, []);
+    opened.current = { id: controller.open({ left: x, right: x, top: y }, content), args };
+  }, [controller]);
+}
+
+/** Drop empty entries and separators that would be first, last or doubled. */
+function toRows(entries: MenuEntry[]): Row[] {
+  const rows: Row[] = [];
+  const seen = new Map<string, number>();
+  for (const e of entries) {
+    if (!e || (e === "separator" && (rows.length === 0 || !rows[rows.length - 1].action))) continue;
+    const name = e === "separator" ? "" : e.label;
+    const n = seen.get(name) ?? 0; // labels can occur twice, e.g. categories with the same name
+    seen.set(name, n + 1);
+    rows.push({ key: `${n}:${name}`, action: e === "separator" ? null : e });
+  }
+  if (rows.length > 0 && !rows[rows.length - 1].action) rows.pop();
+  return rows;
+}
+
+// ── Provider ───────────────────────────────────────────────────────────────────
+
+export function ContextMenuProvider({ children }: { children: React.ReactNode }) {
+  /** `content` is null once the target is gone and the menu has to close. */
+  const [menu, setMenu] = useState<{ id: number; anchor: Anchor; content: MenuContent | null } | null>(null);
+  const nextId = useRef(0);
+  const openId = useRef<number | null>(null);
+
+  const controller = useMemo<MenuController>(() => ({
+    open: (anchor, content) => {
+      const id = nextId.current++;
+      openId.current = id;
+      setMenu({ id, anchor, content });
+      return id;
+    },
+    update: (id, content) => setMenu((m) => (m?.id === id ? { ...m, content } : m)),
+    isOpen: (id) => openId.current === id,
+  }), []);
 
   // The webview's own menu (Reload, Save as…) makes no sense in this app. Keep it for
   // text fields and selected text, where it offers copy and paste.
@@ -81,13 +145,16 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
-  const close = useCallback((id: number) => setMenu((m) => (m?.id === id ? null : m)), []);
+  const close = useCallback((id: number) => {
+    if (openId.current === id) openId.current = null;
+    setMenu((m) => (m?.id === id ? null : m));
+  }, []);
 
   return (
-    <ContextMenuContext.Provider value={open}>
+    <ContextMenuContext.Provider value={controller}>
       {children}
       {menu && createPortal(
-        <Menu key={menu.id} root={menu.level} title={menu.title} onClosed={() => close(menu.id)} />,
+        <Menu key={menu.id} anchor={menu.anchor} content={menu.content} onClosed={() => close(menu.id)} />,
         document.body,
       )}
     </ContextMenuContext.Provider>
@@ -96,18 +163,37 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
 
 // ── Menu (root panel + open submenus) ──────────────────────────────────────────
 
-function Menu({ root, title, onClosed }: { root: Level; title?: string; onClosed: () => void }) {
-  const [levels, setLevels] = useState<Level[]>([root]);
-  /** Highlighted row per level, -1 for none. */
-  const [active, setActive] = useState<number[]>([-1]);
+function Menu({ anchor, content, onClosed }: { anchor: Anchor; content: MenuContent | null; onClosed: () => void }) {
+  const [submenus, setSubmenus] = useState<Submenu[]>([]);
+  /** Key of the highlighted row per level. */
+  const [active, setActive] = useState<(string | null)[]>([null]);
   const [closing, setClosing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  // While fading out, keep showing what was there instead of the result of the action.
+  const [shown, setShown] = useState<MenuContent>(content ?? { items: [] });
+  if (content && !closing && content !== shown) setShown(content);
+
+  const levels = useMemo(() => {
+    const out: Level[] = [{ rows: toRows(shown.items), anchor }];
+    for (const { parentKey, anchor: from } of submenus) {
+      const parent = out[out.length - 1].rows.find((r) => r.key === parentKey)?.action;
+      if (!parent?.submenu || parent.disabled) break;
+      out.push({ rows: toRows(parent.submenu), anchor: from, parentKey });
+    }
+    return out;
+  }, [shown, anchor, submenus]);
 
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
 
   const dismiss = useCallback(() => setClosing(true), []);
+
+  const gone = !content;
+  useEffect(() => {
+    if (gone) dismiss();
+  }, [gone, dismiss]);
 
   useEffect(() => {
     if (!closing) return;
@@ -117,42 +203,49 @@ function Menu({ root, title, onClosed }: { root: Level; title?: string; onClosed
 
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
 
-  const openSubmenu = useCallback((depth: number, index: number, focusFirst: boolean) => {
-    const item = levels[depth]?.items[index];
-    const row = containerRef.current?.querySelector(`[data-row="${depth}-${index}"]`);
-    if (!item || item === "separator" || !item.submenu || item.disabled || !row) return;
-    const r = row.getBoundingClientRect();
-    const items = clean(item.submenu);
-    const level: Level = { items, anchor: { left: r.left, right: r.right, top: r.top - 5 }, parentIndex: index };
-    setLevels((ls) => [...ls.slice(0, depth + 1), level]);
-    const first = focusFirst ? items.findIndex((i) => i !== "separator" && !i.disabled) : -1;
-    setActive((a) => [...a.slice(0, depth), index, first]);
-  }, [levels]);
+  const findAction = useCallback(
+    (depth: number, key: string | null) => levels[depth]?.rows.find((r) => r.key === key)?.action ?? null,
+    [levels],
+  );
 
-  const activate = useCallback((depth: number, index: number) => {
-    const item = levels[depth]?.items[index];
-    if (!item || item === "separator" || item.disabled || closing) return;
-    if (item.submenu) {
-      openSubmenu(depth, index, false);
+  const openSubmenu = useCallback((depth: number, key: string | null, focusFirst: boolean) => {
+    const action = findAction(depth, key);
+    if (key === null || !action?.submenu || action.disabled) return;
+    const row = containerRef.current?.querySelector(`[data-row="${depth}-${CSS.escape(key)}"]`);
+    if (!row) return;
+    const r = row.getBoundingClientRect();
+    const first = focusFirst ? toRows(action.submenu).find((i) => i.action && !i.action.disabled)?.key ?? null : null;
+    setSubmenus((s) => [...s.slice(0, depth), { parentKey: key, anchor: { left: r.left, right: r.right, top: r.top - 5 } }]);
+    setActive((a) => [...a.slice(0, depth), key, first]);
+  }, [findAction]);
+
+  const activate = useCallback((depth: number, key: string | null) => {
+    const action = findAction(depth, key);
+    if (!action || action.disabled || closing) return;
+    if (action.submenu) {
+      openSubmenu(depth, key, false);
       return;
     }
     dismiss();
-    item.onClick?.();
-  }, [levels, closing, openSubmenu, dismiss]);
+    action.onClick?.();
+  }, [findAction, closing, openSubmenu, dismiss]);
 
-  const hover = useCallback((depth: number, index: number) => {
+  // The hover timer outlives renders, so it has to use the current rows.
+  const latest = useRef({ findAction, openSubmenu });
+  latest.current = { findAction, openSubmenu };
+
+  const hover = useCallback((depth: number, key: string) => {
     clearTimeout(hoverTimer.current);
-    setActive((a) => (a[depth] === index ? a : [...a.slice(0, depth), index, ...a.slice(depth + 1)]));
-    if (levels[depth + 1]?.parentIndex === index) return;
+    setActive((a) => (a[depth] === key ? a : [...a.slice(0, depth), key, ...a.slice(depth + 1)]));
+    if (levels[depth + 1]?.parentKey === key) return;
     hoverTimer.current = setTimeout(() => {
-      const item = levels[depth]?.items[index];
-      if (item && item !== "separator" && item.submenu) openSubmenu(depth, index, false);
+      if (latest.current.findAction(depth, key)?.submenu) latest.current.openSubmenu(depth, key, false);
       else {
-        setLevels((ls) => ls.slice(0, depth + 1));
+        setSubmenus((s) => s.slice(0, depth));
         setActive((a) => a.slice(0, depth + 1));
       }
     }, SUBMENU_DELAY_MS);
-  }, [levels, openSubmenu]);
+  }, [levels]);
 
   // Close on any interaction outside the menu.
   useEffect(() => {
@@ -176,20 +269,21 @@ function Menu({ root, title, onClosed }: { root: Level; title?: string; onClosed
       if (closing) return;
       // Keys act on the deepest level that has a highlighted row.
       let depth = levels.length - 1;
-      while (depth > 0 && (active[depth] ?? -1) < 0) depth--;
-      const items = levels[depth].items;
-      const current = active[depth] ?? -1;
+      while (depth > 0 && !findAction(depth, active[depth] ?? null)) depth--;
+      const { rows } = levels[depth];
+      const current = active[depth] ?? null;
 
       const move = (step: 1 | -1) => {
-        let i = current;
-        if (i < 0) i = step === 1 ? -1 : items.length;
-        for (let n = 0; n < items.length; n++) {
-          i = (i + step + items.length) % items.length;
-          const it = items[i];
-          if (it !== "separator" && !it.disabled) break;
+        if (rows.length === 0) return;
+        let i = rows.findIndex((r) => r.key === current);
+        if (i < 0) i = step === 1 ? -1 : rows.length;
+        for (let n = 0; n < rows.length; n++) {
+          i = (i + step + rows.length) % rows.length;
+          const { action } = rows[i];
+          if (action && !action.disabled) break;
         }
-        setLevels((ls) => ls.slice(0, depth + 1));
-        setActive((a) => [...a.slice(0, depth), i]);
+        setSubmenus((s) => s.slice(0, depth));
+        setActive((a) => [...a.slice(0, depth), rows[i].key]);
       };
 
       switch (e.key) {
@@ -198,17 +292,15 @@ function Menu({ root, title, onClosed }: { root: Level; title?: string; onClosed
         case "ArrowRight": openSubmenu(depth, current, true); break;
         case "ArrowLeft":
           if (depth > 0) {
-            setLevels((ls) => ls.slice(0, depth));
+            setSubmenus((s) => s.slice(0, depth - 1));
             setActive((a) => a.slice(0, depth));
           }
           break;
         case "Enter":
-        case " ": {
-          const item = items[current];
-          if (item && item !== "separator" && item.submenu) openSubmenu(depth, current, true);
+        case " ":
+          if (findAction(depth, current)?.submenu) openSubmenu(depth, current, true);
           else activate(depth, current);
           break;
-        }
         case "Escape":
         case "Tab": dismiss(); break;
         default: return;
@@ -218,18 +310,18 @@ function Menu({ root, title, onClosed }: { root: Level; title?: string; onClosed
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [levels, active, closing, openSubmenu, activate, dismiss]);
+  }, [levels, active, closing, findAction, openSubmenu, activate, dismiss]);
 
   return (
     <div ref={containerRef} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
       {levels.map((level, depth) => (
         <Panel
-          key={`${depth}-${level.parentIndex}`}
+          key={`${depth}-${level.parentKey ?? ""}`}
           level={level}
           depth={depth}
-          title={depth === 0 ? title : undefined}
-          active={active[depth] ?? -1}
-          openChild={levels[depth + 1]?.parentIndex ?? -1}
+          title={depth === 0 ? shown.title : undefined}
+          active={active[depth] ?? null}
+          openChild={levels[depth + 1]?.parentKey ?? null}
           closing={closing}
           onHover={hover}
           onActivate={activate}
@@ -245,17 +337,17 @@ interface PanelProps {
   level: Level;
   depth: number;
   title?: string;
-  active: number;
-  openChild: number;
+  active: string | null;
+  openChild: string | null;
   closing: boolean;
-  onHover: (depth: number, index: number) => void;
-  onActivate: (depth: number, index: number) => void;
+  onHover: (depth: number, key: string) => void;
+  onActivate: (depth: number, key: string) => void;
 }
 
 function Panel({ level, depth, title, active, openChild, closing, onHover, onActivate }: PanelProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null);
-  const { anchor, items } = level;
+  const { anchor, rows } = level;
 
   // Measure first, then keep the panel inside the window. It grows out of the corner
   // nearest to the pointer.
@@ -274,9 +366,9 @@ function Panel({ level, depth, title, active, openChild, closing, onHover, onAct
       top: Math.max(margin, top),
       origin: `${flipY ? "bottom" : "top"} ${flipX ? "right" : "left"}`,
     });
-  }, [anchor, depth, items]);
+  }, [anchor, depth, rows]);
 
-  const hasIcons = useMemo(() => items.some((i) => i !== "separator" && i.icon), [items]);
+  const hasIcons = useMemo(() => rows.some((r) => r.action?.icon), [rows]);
 
   return (
     <div
@@ -286,31 +378,31 @@ function Panel({ level, depth, title, active, openChild, closing, onHover, onAct
       style={pos ? { left: pos.left, top: pos.top, transformOrigin: pos.origin } : { left: 0, top: 0, visibility: "hidden" }}
     >
       {title && <div className="ctx-menu-title" title={title}>{title}</div>}
-      {items.map((item, i) => {
+      {rows.map(({ key, action }, i) => {
         const style = { "--i": Math.min(i, 12) } as React.CSSProperties;
-        if (item === "separator") return <div key={i} role="separator" className="ctx-menu-separator" style={style} />;
-        const highlighted = active === i || openChild === i;
+        if (!action) return <div key={key} role="separator" className="ctx-menu-separator" style={style} />;
+        const highlighted = active === key || openChild === key;
         return (
           <button
-            key={i}
+            key={key}
             type="button"
             role="menuitem"
             tabIndex={-1}
-            data-row={`${depth}-${i}`}
-            aria-haspopup={item.submenu ? "menu" : undefined}
-            aria-expanded={item.submenu ? openChild === i : undefined}
-            aria-disabled={item.disabled || undefined}
-            className={`ctx-menu-item${highlighted && !item.disabled ? " active" : ""}${item.danger ? " danger" : ""}`}
+            data-row={`${depth}-${key}`}
+            aria-haspopup={action.submenu ? "menu" : undefined}
+            aria-expanded={action.submenu ? openChild === key : undefined}
+            aria-disabled={action.disabled || undefined}
+            className={`ctx-menu-item${highlighted && !action.disabled ? " active" : ""}${action.danger ? " danger" : ""}`}
             style={style}
-            title={item.tooltip}
-            onMouseEnter={() => onHover(depth, i)}
+            title={action.tooltip}
+            onMouseEnter={() => onHover(depth, key)}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onActivate(depth, i)}
+            onClick={() => onActivate(depth, key)}
           >
-            {hasIcons && <span className="ctx-menu-icon">{item.icon}</span>}
-            <span className="ctx-menu-label">{item.label}</span>
-            {item.hint && <span className="ctx-menu-hint">{item.hint}</span>}
-            {item.submenu && <ChevronRight size={12} className="ctx-menu-chevron" />}
+            {hasIcons && <span className="ctx-menu-icon">{action.icon}</span>}
+            <span className="ctx-menu-label">{action.label}</span>
+            {action.hint && <span className="ctx-menu-hint">{action.hint}</span>}
+            {action.submenu && <ChevronRight size={12} className="ctx-menu-chevron" />}
           </button>
         );
       })}

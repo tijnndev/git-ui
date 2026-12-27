@@ -6,7 +6,7 @@ import DiffViewer from "./DiffViewer";
 import { useToast } from "../toast";
 import { useDialogs } from "../dialogs";
 import { useGitAction } from "../useGitAction";
-import { useContextMenu } from "./ContextMenu";
+import { useContextMenu, type MenuEntry } from "./ContextMenu";
 
 interface Props {
   commit: CommitInfo;
@@ -31,7 +31,6 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
   const [body, setBody] = useState("");
   const toast = useToast();
   const { confirm } = useDialogs();
-  const openMenu = useContextMenu();
   const run = useGitAction(repoPath, onRefresh);
 
   useEffect(() => {
@@ -105,13 +104,17 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
     }
   };
 
-  const openFileMenu = (e: React.MouseEvent, f: FileStatus) => openMenu(e, [
+  const openFileMenu = useContextMenu((path: string) => {
+    const f = files.find((x) => x.path === path);
+    return f ? { title: f.path, items: fileMenuItems(f) } : null;
+  });
+  const fileMenuItems = (f: FileStatus): MenuEntry[] => [
     { label: "Show diff", icon: <FileText size={13} />, onClick: () => void loadDiff(f.path) },
     { label: "File history", icon: <History size={13} />, onClick: () => onOpenFileHistory(f.path) },
     f.status !== "deleted" && { label: "Blame at this commit", icon: <UserSearch size={13} />, onClick: () => onOpenBlame(f.path, commit.oid) },
     "separator",
     { label: "Copy path", icon: <Copy size={13} />, onClick: () => void navigator.clipboard.writeText(f.path) },
-  ], f.path);
+  ];
 
   const date = new Date(commit.timestamp * 1000);
 
@@ -219,7 +222,7 @@ export default function CommitDetail({ commit, repoPath, onClose, onRefresh, onO
               key={f.path}
               className={`file-item ${selectedFile === f.path ? "selected" : ""}`}
               onClick={() => loadDiff(f.path)}
-              onContextMenu={(e) => openFileMenu(e, f)}
+              onContextMenu={(e) => openFileMenu(e, f.path)}
             >
               <span className={`status-badge status-${f.status}`}>{f.status[0].toUpperCase()}</span>
               <FileText size={12} />
