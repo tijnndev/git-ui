@@ -150,7 +150,6 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
   const toast = useToast();
 
   const { confirm, prompt } = useDialogs();
-  const openMenu = useContextMenu();
   const run = useGitAction(repoPath, onRefresh);
 
   /** Results of a search through the full history; null while filtering loaded commits. */
@@ -172,7 +171,7 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
   searchRef.current = search;
 
   // ── Commit context menu ───────────────────────────────────
-  const openCommitMenu = (e: React.MouseEvent, commit: CommitInfo) => {
+  const openCommitMenu = useContextMenu((commit: CommitInfo) => {
     const { oid, short_oid: short } = commit;
     const isHead = oid === headOid;
     const icon = 13;
@@ -226,7 +225,7 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
       await openUrl(`${url}/commit/${oid}`).catch((err) => toast.error(String(err)));
     };
 
-    openMenu(e, [
+    return { title: `${short} · ${commit.message}`, items: [
       isHead && { label: "Undo this commit…", icon: <Undo2 size={icon} />, onClick: () => void undo() },
       { label: "Checkout…", icon: <ArrowDown size={icon} />, onClick: () => void checkout() },
       { label: "New branch here…", icon: <GitBranch size={icon} />, onClick: () => void createBranch() },
@@ -251,8 +250,8 @@ export default function CommitGraph({ commits, branches, tags, selectedCommit, o
           { label: "Message", onClick: () => void api.getCommitMessage(repoPath, oid).then(copy, (err) => toast.error(String(err))) },
         ],
       },
-    ], `${short} · ${commit.message}`);
-  };
+    ] };
+  });
 
   // Deferred so computeGraph runs in an interruptible background render.
   // flushSync (triggered by clicking a new repo) will abandon this render

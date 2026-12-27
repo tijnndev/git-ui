@@ -77,7 +77,6 @@ export default function App() {
   const [compare, setCompare] = useState<{ base: string; head: string } | null>(null);
   const [blame, setBlame] = useState<{ path: string; rev?: string } | null>(null);
   const { confirm } = useDialogs();
-  const openMenu = useContextMenu();
   const [rightPanelWidth, setRightPanelWidth] = useState(280);
   const rightDragging = useRef(false);
   const rightDragStartX = useRef(0);
@@ -357,13 +356,13 @@ export default function App() {
     setPulling(false);
   }, [repoPath, pulling, run, categoryAccountId, settings.pullStrategy, settings.fetchPrune]);
 
-  const openPullMenu = useCallback((e: React.MouseEvent) => openMenu(e, [
-    { label: "Pull", icon: <Download size={13} />, hint: "default", onClick: () => void handlePull() },
+  const openPullMenu = useContextMenu(() => ({ items: [
+    { label: "Pull", icon: <Download size={13} />, hint: "default", disabled: pulling, onClick: () => void handlePull() },
     "separator",
-    { label: "Pull and merge", icon: <GitMerge size={13} />, onClick: () => void handlePull("merge") },
-    { label: "Pull and rebase my commits", icon: <Shuffle size={13} />, onClick: () => void handlePull("rebase") },
-    { label: "Pull only if fast-forward", icon: <FastForward size={13} />, onClick: () => void handlePull("ff-only") },
-  ]), [openMenu, handlePull]);
+    { label: "Pull and merge", icon: <GitMerge size={13} />, disabled: pulling, onClick: () => void handlePull("merge") },
+    { label: "Pull and rebase my commits", icon: <Shuffle size={13} />, disabled: pulling, onClick: () => void handlePull("rebase") },
+    { label: "Pull only if fast-forward", icon: <FastForward size={13} />, disabled: pulling, onClick: () => void handlePull("ff-only") },
+  ] }));
 
   const openCompare = useCallback((base: string, head: string) => setCompare({ base, head }), []);
   const compareDefault = useCallback(() => {

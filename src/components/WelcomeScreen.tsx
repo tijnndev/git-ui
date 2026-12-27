@@ -511,7 +511,6 @@ export default function WelcomeScreen({
   onAddToLaunchpad, onLocalChanges,
 }: Props) {
   const { confirm } = useDialogs();
-  const openMenu = useContextMenu();
   const toast = useToast();
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [showCloneDialog, setShowCloneDialog] = useState(false);
@@ -635,15 +634,18 @@ export default function WelcomeScreen({
 
   const moveSelection = (id: string | null) => { onBulkAssignCategory([...selectedPaths], id); clearSelection(); };
 
-  const openRepoMenu = (e: React.MouseEvent, repo: RecentRepo) => {
+  const openMoveMenu = useContextMenu(() => (selecting ? { items: categoryItems(undefined, moveSelection) } : null));
+
+  const openRepoMenu = useContextMenu((path: string) => {
+    const repo = recentRepos.find((r) => r.path === path);
+    if (!repo) return null;
     if (selecting && selectedPaths.has(repo.path) && selectedPaths.size > 1) {
-      openMenu(e, [
+      return { title: `${selectedPaths.size} repositories selected`, items: [
         { label: "Move to category", icon: <FolderInput size={13} />, submenu: categoryItems(undefined, moveSelection) },
         { label: "Clear selection", icon: <X size={13} />, onClick: clearSelection },
-      ], `${selectedPaths.size} repositories selected`);
-      return;
+      ] };
     }
-    openMenu(e, [
+    return { title: repo.name, items: [
       { label: "Open", icon: <GitBranch size={13} />, onClick: () => onSelectRecent(repo.path) },
       { label: "Open terminal", icon: <Terminal size={13} />, onClick: () => run(openTerminal(repo.path)) },
       { label: "Show in folder", icon: <FolderOpen size={13} />, onClick: () => run(openInExplorer(repo.path)) },
@@ -654,24 +656,28 @@ export default function WelcomeScreen({
       { label: selectedPaths.has(repo.path) ? "Deselect" : "Select", icon: <SquareCheck size={13} />, hint: "Ctrl+click", onClick: () => toggleSelect(repo.path) },
       "separator",
       { label: "Remove from list", icon: <Trash2 size={13} />, danger: true, onClick: () => onRemove(repo.path) },
-    ], repo.name);
-  };
+    ] };
+  });
 
-  const openCategoryMenu = (e: React.MouseEvent, cat: RepoCategory) => openMenu(e, [
+  const openCategoryMenu = useContextMenu((id: string) => {
+    const cat = categories.find((c) => c.id === id);
+    return cat ? { title: cat.name, items: categoryMenuItems(cat) } : null;
+  });
+  const categoryMenuItems = (cat: RepoCategory): MenuEntry[] => [
     { label: "Edit category…", icon: <Pencil size={13} />, onClick: () => setEditingCategory(cat) },
     { label: "Delete category…", icon: <Trash2 size={13} />, danger: true, onClick: () => void removeCategory(cat) },
-  ], cat.name);
+  ];
 
-  const openFilterMenu = (e: React.MouseEvent) => {
+  const openFilterMenu = useContextMenu(() => {
     const option = (value: Filter, label: string, count: number) => ({
       label, hint: String(count), icon: filter === value && <Check size={13} />, onClick: () => setFilter(value),
     });
-    openMenu(e, [
+    return { items: [
       option("all", "All repositories", recentRepos.length),
       option("dirty", "With uncommitted changes", dirtyCount),
       option("clean", "Without changes", recentRepos.length - dirtyCount),
-    ]);
-  };
+    ] };
+  });
 
   // ── Rendering ───────────────────────────────────────────────
 
@@ -687,7 +693,7 @@ export default function WelcomeScreen({
       selecting={selecting}
       onOpen={() => onSelectRecent(repo.path)}
       onToggleSelect={() => toggleSelect(repo.path)}
-      onMenu={(e) => openRepoMenu(e, repo)}
+      onMenu={(e) => openRepoMenu(e, repo.path)}
     />
   );
 
@@ -735,7 +741,7 @@ export default function WelcomeScreen({
         className={`home-nav-item${active ? " active" : ""}`}
         aria-current={active || undefined}
         onClick={() => { setScope(id); bodyRef.current?.scrollTo({ top: 0 }); }}
-        onContextMenu={category && ((e) => openCategoryMenu(e, category))}
+        onContextMenu={category && ((e) => openCategoryMenu(e, category.id))}
       >
         <span className="category-swatch" style={color ? { background: color } : undefined} />
         <span className="home-nav-name" title={name}>{name}</span>
@@ -779,7 +785,7 @@ export default function WelcomeScreen({
             {selecting ? (
               <>
                 <span className="home-selected">{selectedPaths.size} selected</span>
-                <button className="home-btn" onClick={(e) => openMenu(e, categoryItems(undefined, moveSelection))}><FolderInput size={15} />Move to category</button>
+                <button className="home-btn" onClick={openMoveMenu}><FolderInput size={15} />Move to category</button>
                 <button className="home-btn" onClick={clearSelection}><X size={15} />Clear</button>
               </>
             ) : (
